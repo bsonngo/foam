@@ -19,7 +19,8 @@
     "Other"
   ],
   "activationEvents": [
-    "onWebviewPanel:foam-graph"
+    "onWebviewPanel:foam-graph",
+    "onCustomEditor:foam.livePreviewEditor"
   ],
   "main": "./out/bundles/extension-node.js",
   "browser": "./out/bundles/extension-web.js",
@@ -30,6 +31,18 @@
     }
   },
   "contributes": {
+    "customEditors": [
+      {
+        "viewType": "foam.livePreviewEditor",
+        "displayName": "Foam Live Preview",
+        "selector": [
+          {
+            "filenamePattern": "*.md"
+          }
+        ],
+        "priority": "option"
+      }
+    ],
     "markdown.markdownItPlugins": true,
     "markdown.previewStyles": [
       "./static/preview/style.css"
@@ -1013,8 +1026,13 @@
     "build:node": "node esbuild.js --platform=node",
     "build:web": "node esbuild.js --platform=web",
     "build:webview": "yarn workspace @foam/graph-view build:vscode",
-    "build": "yarn build:node && yarn build:web",
+    "build": "yarn build:node && yarn build:web && yarn build:live-editor",
+    "build:live-editor": "node esbuild.live-editor.cjs",
+    "build:live-editor:prod": "node esbuild.live-editor.cjs --production",
     "compile": "tsc -p ./",
+    "typecheck:live-editor:host": "tsc -p tsconfig.live-editor.host.json",
+    "typecheck:live-editor:webview": "tsc -p tsconfig.live-editor.webview.json",
+    "typecheck:live-editor": "yarn typecheck:live-editor:host && yarn typecheck:live-editor:webview",
     "test-reset-workspace": "rm -rf .test-workspace && mkdir .test-workspace && touch .test-workspace/.keep",
     "test-setup": "yarn compile && yarn build && yarn test-reset-workspace",
     "test": "yarn test:unit && yarn test:e2e",
@@ -1065,6 +1083,11 @@
     "wait-for-expect": "^3.0.2"
   },
   "dependencies": {
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/lang-markdown": "6.5.3",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.3",
     "@microsoft/applicationinsights-common": "3.4.1",
     "@vscode/extension-telemetry": "1.5.1",
     "dayjs": "^1.11.13",

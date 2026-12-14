@@ -1,0 +1,229 @@
+import { PROTOCOL_VERSION, RPC_CHANNEL } from './protocol';
+import type {
+  ChangeOrigin,
+  DocumentPatch,
+  DocumentRevision,
+  DocumentSnapshot,
+  DocumentStatus,
+  HostToWebviewMessage,
+  RpcError,
+  TextChange,
+  TextPosition,
+  TextRange,
+  WebviewToHostMessage,
+} from './protocol';
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+function isId(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0;
+}
+
+function hasEnvelope(value: unknown): value is Record<string, unknown> {
+  return (
+    isRecord(value) &&
+    value.channel === RPC_CHANNEL &&
+    value.protocol === PROTOCOL_VERSION &&
+    isId(value.sessionId)
+  );
+}
+
+function isNonNegativeInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isPosition(value: unknown): value is TextPosition {
+  return (
+    isRecord(value) &&
+    isNonNegativeInteger(value.line) &&
+    isNonNegativeInteger(value.character)
+  );
+}
+
+function comparePositions(left: TextPosition, right: TextPosition): number {
+  return left.line - right.line || left.character - right.character;
+}
+
+function isRange(value: unknown): value is TextRange {
+  return (
+    isRecord(value) &&
+    isPosition(value.start) &&
+    isPosition(value.end) &&
+    comparePositions(value.start, value.end) <= 0
+  );
+}
+
+function isLfText(value: unknown): value is string {
+  return typeof value === 'string' && !value.includes('\r');
+}
+
+function isChanges(value: unknown): value is TextChange[] {
+  if (!Array.isArray(value)) {
+    return false;
+  }
+  const changes: readonly unknown[] = value;
+  let previous: TextRange | undefined;
+  for (const change of changes) {
+    if (!isRecord(change) || !isRange(change.range) || !isLfText(change.text)) {
+      return false;
+    }
+    const { range } = change;
+    if (
+      previous &&
+      (comparePositions(previous.start, range.start) >= 0 ||
+        comparePositions(previous.end, range.start) > 0)
+    ) {
+      return false;
+    }
+    previous = range;
+  }
+  return true;
+}
+
+function isRevision(value: unknown): value is DocumentRevision {
+  return (
+    isRecord(value) &&
+    isId(value.documentId) &&
+    isNonNegativeInteger(value.version)
+  );
+}
+
+function isStatus(value: unknown): value is DocumentStatus {
+  return (
+    isRecord(value) &&
+    (value.eol === 'LF' || value.eol === 'CRLF') &&
+    typeof value.dirty === 'boolean'
+  );
+}
+
+function isRevisionStatus(value: unknown): boolean {
+  return (
+    isRecord(value) && isRevision(value.revision) && isStatus(value.status)
+  );
+}
+
+function isSnapshot(value: unknown): value is DocumentSnapshot {
+  return (
+    isRecord(value) &&
+    isRevision(value.revision) &&
+    isId(value.uri) &&
+    isLfText(value.text) &&
+    isStatus(value.status)
+  );
+}
+
+function isOrigin(value: unknown): value is ChangeOrigin {
+  return (
+    isRecord(value) &&
+    (value.kind === 'external' ||
+      (value.kind === 'editor' &&
+        isId(value.sessionId) &&
+        isId(value.requestId)))
+  );
+}
+
+function isPatch(value: unknown): value is DocumentPatch {
+  return (
+    isRecord(value) &&
+    isRevision(value.base) &&
+    isRevision(value.next) &&
+    value.base.documentId === value.next.documentId &&
+    value.next.version > value.base.version &&
+    isChanges(value.changes) &&
+    isOrigin(value.origin) &&
+    isStatus(value.status)
+  );
+}
+
+function isRpcError(value: unknown): value is RpcError {
+  return (
+    isRecord(value) && isId(value.code) && typeof value.message === 'string'
+  );
+}
+
+export function isWebviewToHostMessage(
+  value: unknown
+): value is WebviewToHostMessage {
+  if (!hasEnvelope(value) || value.type !== 'request' || !isId(value.id)) {
+    return false;
+  }
+
+  const { params } = value;
+  switch (value.method) {
+    case 'session.ready':
+    case 'document.snapshot':
+      return isRecord(params) && Reflect.ownKeys(params).length === 0;
+    case 'document.apply':
+      return (
+        isRecord(params) && isRevision(params.base) && isChanges(params.changes)
+      );
+    case 'document.save':
+      return (
+        isRecord(params) &&
+        Reflect.ownKeys(params).length === 1 &&
+        Object.hasOwn(params, 'base') &&
+        isRevision(params.base)
+      );
+    default:
+      return false;
+  }
+}
+
+export function isHostToWebviewMessage(
+  value: unknown
+): value is HostToWebviewMessage {
+  if (!hasEnvelope(value)) {
+    return false;
+  }
+
+  if (value.type === 'event') {
+    const { payload } = value;
+    switch (value.event) {
+      case 'document.changed':
+        return isPatch(payload);
+      case 'document.status':
+        return isRevisionStatus(payload);
+      default:
+        return false;
+    }
+  }
+
+  if (value.type !== 'response' || !isId(value.id)) {
+    return false;
+  }
+
+  const { method, result } = value;
+  if (
+    method !== 'session.ready' &&
+    method !== 'document.snapshot' &&
+    method !== 'document.apply' &&
+    method !== 'document.save'
+  ) {
+    return false;
+  }
+
+  if (value.ok === false) {
+    return !('result' in value) && isRpcError(value.error);
+  }
+  if (value.ok !== true || 'error' in value) {
+    return false;
+  }
+
+  if (method === 'document.apply') {
+    return (
+      isRecord(result) &&
+      isRevision(result.revision) &&
+      typeof result.changed === 'boolean'
+    );
+  }
+  if (method === 'document.save') {
+    return isRevisionStatus(result);
+  }
+  return isSnapshot(result);
+}

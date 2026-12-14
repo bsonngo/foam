@@ -1,0 +1,121 @@
+export const PROTOCOL_VERSION = 1;
+export const RPC_CHANNEL = 'foam.live-editor';
+
+/** Zero-based line and character, with character measured in UTF-16 code units. */
+export interface TextPosition {
+  line: number;
+  character: number;
+}
+
+export interface TextRange {
+  start: TextPosition;
+  end: TextPosition;
+}
+
+export interface TextChange {
+  range: TextRange;
+  /** Inserted text uses LF line endings. */
+  text: string;
+}
+
+export interface DocumentRevision {
+  documentId: string;
+  version: number;
+}
+
+export interface DocumentStatus {
+  eol: 'LF' | 'CRLF';
+  dirty: boolean;
+}
+
+export interface DocumentSnapshot {
+  revision: DocumentRevision;
+  uri: string;
+  /** Snapshot text uses LF line endings. */
+  text: string;
+  status: DocumentStatus;
+}
+
+export type ChangeOrigin =
+  | { kind: 'editor'; sessionId: string; requestId: string }
+  | { kind: 'external' };
+
+export interface DocumentPatch {
+  base: DocumentRevision;
+  /** Same document as base, with a strictly greater version. */
+  next: DocumentRevision;
+  /** Changes refer to base, with distinct starts in ascending order and no overlap. */
+  changes: TextChange[];
+  origin: ChangeOrigin;
+  status: DocumentStatus;
+}
+
+export interface RpcError {
+  code: string;
+  message: string;
+}
+
+interface RpcMethodMap {
+  'session.ready': {
+    params: Record<string, never>;
+    result: DocumentSnapshot;
+  };
+  'document.apply': {
+    params: {
+      base: DocumentRevision;
+      /** Changes refer to base, with distinct starts in ascending order and no overlap. */
+      changes: TextChange[];
+    };
+    result: { revision: DocumentRevision; changed: boolean };
+  };
+  'document.snapshot': {
+    params: Record<string, never>;
+    result: DocumentSnapshot;
+  };
+  'document.save': {
+    params: { base: DocumentRevision };
+    result: { revision: DocumentRevision; status: DocumentStatus };
+  };
+}
+
+interface HostEventMap {
+  'document.changed': DocumentPatch;
+  'document.status': { revision: DocumentRevision; status: DocumentStatus };
+}
+
+interface Envelope {
+  channel: typeof RPC_CHANNEL;
+  protocol: typeof PROTOCOL_VERSION;
+  sessionId: string;
+}
+
+export type RpcRequest = {
+  [Method in keyof RpcMethodMap]: Envelope & {
+    type: 'request';
+    id: string;
+    method: Method;
+    params: RpcMethodMap[Method]['params'];
+  };
+}[keyof RpcMethodMap];
+
+export type RpcResponse = {
+  [Method in keyof RpcMethodMap]: Envelope & {
+    type: 'response';
+    id: string;
+    method: Method;
+  } & (
+      | { ok: true; result: RpcMethodMap[Method]['result']; error?: never }
+      | { ok: false; error: RpcError; result?: never }
+    );
+}[keyof RpcMethodMap];
+
+export type HostEvent = {
+  [Event in keyof HostEventMap]: Envelope & {
+    type: 'event';
+    event: Event;
+    payload: HostEventMap[Event];
+  };
+}[keyof HostEventMap];
+
+export type WebviewToHostMessage = RpcRequest;
+export type HostToWebviewMessage = RpcResponse | HostEvent;

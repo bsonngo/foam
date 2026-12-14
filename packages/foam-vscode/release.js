@@ -15,11 +15,12 @@ const { execSync } = require('child_process');
 
 const run = cmd => execSync(cmd, { stdio: 'inherit' });
 
-// 1. Clean + production build for both Node and web targets
+// 1. Clean + production build for Node, web, and the Live Editor webview
 //    (was: vscode:prepublish).
 run('yarn clean');
 run('yarn build:node --production');
 run('yarn build:web --production');
+run('yarn build:live-editor:prod');
 
 // 2. Package the .vsix.
 run('yarn package');

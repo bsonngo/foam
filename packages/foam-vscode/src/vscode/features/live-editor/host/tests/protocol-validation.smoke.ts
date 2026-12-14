@@ -1,0 +1,355 @@
+import { equal } from 'node:assert/strict';
+import { test } from 'node:test';
+import { PROTOCOL_VERSION, RPC_CHANNEL } from '../../shared/protocol';
+import type {
+  DocumentSnapshot,
+  HostToWebviewMessage,
+  TextChange,
+  WebviewToHostMessage,
+} from '../../shared/protocol';
+import {
+  isHostToWebviewMessage,
+  isWebviewToHostMessage,
+} from '../../shared/protocol-validation';
+
+const envelope = {
+  channel: RPC_CHANNEL,
+  protocol: PROTOCOL_VERSION,
+  sessionId: 'session-1',
+} as const;
+const base = { documentId: 'document-1', version: 0 };
+const next = { ...base, version: 3 };
+const snapshot = {
+  revision: base,
+  uri: 'file:///workspace/note.md',
+  text: '😀 note\nsecond line\n',
+  status: { eol: 'CRLF', dirty: false },
+} satisfies DocumentSnapshot;
+
+function change(start: number, end: number, text = 'x'): TextChange {
+  return {
+    range: {
+      start: { line: 0, character: start },
+      end: { line: 0, character: end },
+    },
+    text,
+  };
+}
+
+const changes = [change(0, 2, '😀\n'), change(2, 4, ''), change(4, 4)];
+const apply = {
+  ...envelope,
+  type: 'request',
+  id: 'request-1',
+  method: 'document.apply',
+  params: { base, changes },
+} satisfies WebviewToHostMessage;
+const ready = {
+  ...apply,
+  method: 'session.ready',
+  params: {},
+} satisfies WebviewToHostMessage;
+const readSnapshot = {
+  ...ready,
+  method: 'document.snapshot',
+} satisfies WebviewToHostMessage;
+const save = {
+  ...ready,
+  method: 'document.save',
+  params: { base },
+} satisfies WebviewToHostMessage;
+
+const readyResponse = {
+  ...envelope,
+  type: 'response',
+  id: ready.id,
+  method: ready.method,
+  ok: true,
+  result: snapshot,
+} satisfies HostToWebviewMessage;
+const applyResponse = {
+  ...readyResponse,
+  method: apply.method,
+  result: { revision: next, changed: true },
+} satisfies HostToWebviewMessage;
+const failedResponse = {
+  ...envelope,
+  type: 'response',
+  id: apply.id,
+  method: apply.method,
+  ok: false,
+  error: { code: 'stale-revision', message: 'The document changed.' },
+} satisfies HostToWebviewMessage;
+const saveResponse = {
+  ...readyResponse,
+  method: save.method,
+  result: { revision: next, status: snapshot.status },
+} satisfies HostToWebviewMessage;
+const patch = {
+  ...envelope,
+  type: 'event',
+  event: 'document.changed',
+  payload: {
+    base,
+    next,
+    changes,
+    origin: { kind: 'external' },
+    status: snapshot.status,
+  },
+} satisfies HostToWebviewMessage;
+const status = {
+  ...envelope,
+  type: 'event',
+  event: 'document.status',
+  payload: { revision: next, status: { eol: 'LF', dirty: true } },
+} satisfies HostToWebviewMessage;
+
+test('accepts requests for every method and an empty change list', () => {
+  for (const message of [
+    ready,
+    readSnapshot,
+    apply,
+    save,
+    { ...apply, params: { base, changes: [] } },
+  ]) {
+    equal(isWebviewToHostMessage(message), true);
+  }
+});
+
+test('accepts success responses for every method and an RPC error', () => {
+  for (const message of [
+    readyResponse,
+    { ...readyResponse, method: readSnapshot.method },
+    applyResponse,
+    saveResponse,
+    failedResponse,
+    { ...failedResponse, method: save.method },
+  ]) {
+    equal(isHostToWebviewMessage(message), true);
+  }
+});
+
+test('accepts status and patches from both origins with a version jump', () => {
+  const origin = {
+    kind: 'editor',
+    sessionId: 'another-session',
+    requestId: apply.id,
+  };
+  for (const message of [
+    status,
+    patch,
+    { ...patch, payload: { ...patch.payload, origin } },
+  ]) {
+    equal(isHostToWebviewMessage(message), true);
+  }
+});
+
+const invalidRequests: [string, unknown][] = [
+  ['null', null],
+  ['an array', []],
+  ['a different channel', { ...apply, channel: 'other' }],
+  ['a different protocol version', { ...apply, protocol: 2 }],
+  ['an empty session ID', { ...apply, sessionId: '' }],
+  ['an empty request ID', { ...apply, id: '' }],
+  ['an unknown request method', { ...apply, method: 'document.delete' }],
+  ['a response in the webview-to-host direction', readyResponse],
+  ['missing apply changes', { ...apply, params: { base } }],
+  ['missing save base', { ...save, params: {} }],
+  [
+    'invalid save document ID',
+    { ...save, params: { base: { ...base, documentId: '' } } },
+  ],
+  [
+    'invalid save version',
+    { ...save, params: { base: { ...base, version: -1 } } },
+  ],
+  ['extra save params', { ...save, params: { base, changes } }],
+  ['array params for an empty request', { ...ready, params: [] }],
+  ['extra params for an empty request', { ...readSnapshot, params: { base } }],
+  ['a null change', { ...apply, params: { base, changes: [null] } }],
+  [
+    'an empty document ID',
+    {
+      ...apply,
+      params: { ...apply.params, base: { ...base, documentId: '' } },
+    },
+  ],
+];
+
+for (const [description, message] of invalidRequests) {
+  test(`rejects ${description}`, () => {
+    equal(isWebviewToHostMessage(message), false);
+  });
+}
+
+const invalidChanges: [string, TextChange[]][] = [
+  [
+    'a negative line',
+    [
+      {
+        ...change(0, 1),
+        range: {
+          start: { line: -1, character: 0 },
+          end: { line: 0, character: 1 },
+        },
+      },
+    ],
+  ],
+  ['a fractional character', [change(0.5, 1)]],
+  ['an unsafe character', [change(0, Number.MAX_SAFE_INTEGER + 1)]],
+  ['a reversed range', [change(2, 1)]],
+  ['unsorted changes', [change(3, 4), change(0, 1)]],
+  ['overlapping changes', [change(0, 3), change(2, 4)]],
+  ['two insertions at the same position', [change(0, 0), change(0, 0)]],
+  ['an insertion at the start of another change', [change(0, 0), change(0, 2)]],
+  ['CRLF inserted text', [change(0, 0, 'first\r\nsecond')]],
+];
+
+for (const [description, changes] of invalidChanges) {
+  test(`rejects ${description} in requests and patches`, () => {
+    equal(
+      isWebviewToHostMessage({ ...apply, params: { base, changes } }),
+      false
+    );
+    equal(
+      isHostToWebviewMessage({
+        ...patch,
+        payload: { ...patch.payload, changes },
+      }),
+      false
+    );
+  });
+}
+
+for (const version of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1, NaN, Infinity]) {
+  test(`rejects document version ${version}`, () => {
+    const revision = { ...base, version };
+    equal(
+      isWebviewToHostMessage({ ...apply, params: { base: revision, changes } }),
+      false
+    );
+    equal(
+      isHostToWebviewMessage({
+        ...status,
+        payload: { ...status.payload, revision },
+      }),
+      false
+    );
+  });
+}
+
+const invalidHostMessages: [string, unknown][] = [
+  ['null from the host', null],
+  ['an array from the host', []],
+  ['a host message with the wrong protocol', { ...patch, protocol: '1' }],
+  ['a request in the host-to-webview direction', apply],
+  ['an unknown event', { ...status, event: 'document.deleted' }],
+  [
+    'a response for an unknown method',
+    { ...failedResponse, method: 'document.delete' },
+  ],
+  ['an empty response ID', { ...readyResponse, id: '' }],
+  [
+    'a response with a non-boolean success flag',
+    { ...readyResponse, ok: 'true' },
+  ],
+  [
+    'an apply result with a non-boolean changed field',
+    { ...applyResponse, result: { revision: next, changed: 'true' } },
+  ],
+  [
+    'an apply result for a snapshot response',
+    { ...readyResponse, result: applyResponse.result },
+  ],
+  [
+    'an apply result for a save response',
+    { ...saveResponse, result: applyResponse.result },
+  ],
+  [
+    'a save result with an invalid revision',
+    {
+      ...saveResponse,
+      result: { ...saveResponse.result, revision: { ...next, version: -1 } },
+    },
+  ],
+  [
+    'a save result with an invalid dirty flag',
+    {
+      ...saveResponse,
+      result: { ...saveResponse.result, status: { eol: 'LF', dirty: 0 } },
+    },
+  ],
+  [
+    'a save success with an error',
+    { ...saveResponse, error: failedResponse.error },
+  ],
+  [
+    'an error with a non-string message',
+    { ...failedResponse, error: { code: 'error', message: 42 } },
+  ],
+  [
+    'an error response that also has a result',
+    { ...failedResponse, result: applyResponse.result },
+  ],
+  [
+    'a success response that also has an error',
+    { ...readyResponse, error: failedResponse.error },
+  ],
+  [
+    'a snapshot without status',
+    {
+      ...readyResponse,
+      result: { revision: base, uri: snapshot.uri, text: snapshot.text },
+    },
+  ],
+  [
+    'a snapshot with CRLF text',
+    { ...readyResponse, result: { ...snapshot, text: 'note\r\n' } },
+  ],
+  [
+    'an unsupported EOL',
+    {
+      ...status,
+      payload: { revision: next, status: { eol: 'CR', dirty: false } },
+    },
+  ],
+  [
+    'a non-boolean dirty flag',
+    { ...status, payload: { revision: next, status: { eol: 'LF', dirty: 0 } } },
+  ],
+  [
+    'a patch for two different documents',
+    {
+      ...patch,
+      payload: { ...patch.payload, next: { ...next, documentId: 'other' } },
+    },
+  ],
+  [
+    'a patch with no version advance',
+    { ...patch, payload: { ...patch.payload, next: base } },
+  ],
+  [
+    'a patch with a decreasing version',
+    { ...patch, payload: { ...patch.payload, base: next, next: base } },
+  ],
+  [
+    'a patch with an unknown origin',
+    { ...patch, payload: { ...patch.payload, origin: { kind: 'other' } } },
+  ],
+  [
+    'an editor origin without a request ID',
+    {
+      ...patch,
+      payload: {
+        ...patch.payload,
+        origin: { kind: 'editor', sessionId: envelope.sessionId },
+      },
+    },
+  ],
+];
+
+for (const [description, message] of invalidHostMessages) {
+  test(`rejects ${description}`, () => {
+    equal(isHostToWebviewMessage(message), false);
+  });
+}

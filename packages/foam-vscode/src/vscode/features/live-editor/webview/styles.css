@@ -1,0 +1,77 @@
+html,
+body {
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  color: var(--vscode-editor-foreground);
+  background-color: var(--vscode-editor-background);
+}
+
+.development-preview {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--vscode-panel-border);
+}
+
+.recovery {
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--vscode-panel-border);
+}
+
+.recovery-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.recovery button {
+  color: var(--vscode-button-foreground);
+  background: var(--vscode-button-background);
+  border: 1px solid var(--vscode-button-border, transparent);
+  padding: 0.25rem 0.5rem;
+}
+
+.recovery button:hover {
+  background: var(--vscode-button-hoverBackground);
+}
+
+.recovery textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 4rem;
+  color: var(--vscode-input-foreground);
+  background: var(--vscode-input-background);
+  border: 1px solid var(--vscode-input-border, transparent);
+  font-family: var(--vscode-editor-font-family);
+  resize: vertical;
+}
+
+.recovery :focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+}
+
+#editor {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+
+#editor,
+.cm-editor {
+  height: 100vh;
+  min-height: 0;
+}
+
+.cm-editor {
+  flex: 1;
+}
+
+#editor .cm-scroller {
+  overflow: auto;
+}
