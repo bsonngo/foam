@@ -25,23 +25,162 @@ function readDraft(state: unknown): Draft | undefined {
   }
 }
 
+function createEditorMenu(
+  editor: ReturnType<typeof createEditor>,
+  signal: AbortSignal
+): HTMLElement {
+  const container = document.createElement('div');
+  container.className = 'editor-menu';
+  const trigger = document.createElement('button');
+  trigger.type = 'button';
+  trigger.textContent = '⋯';
+  trigger.setAttribute('aria-label', 'Editor options');
+  trigger.setAttribute('aria-haspopup', 'menu');
+  trigger.setAttribute('aria-controls', 'editor-options');
+  trigger.setAttribute('aria-expanded', 'false');
+
+  const menu = document.createElement('div');
+  menu.id = 'editor-options';
+  menu.hidden = true;
+  menu.setAttribute('role', 'menu');
+  menu.setAttribute('aria-label', 'Editor options');
+  const options = { signal };
+  const lineNumbers = { preview: false, source: true };
+  let mode: keyof typeof lineNumbers = 'preview';
+
+  function item(label: string, role: string, activate: () => void) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    button.tabIndex = -1;
+    button.setAttribute('role', role);
+    button.addEventListener(
+      'click',
+      () => {
+        close(true);
+        activate();
+        refresh();
+      },
+      options
+    );
+    menu.append(button);
+    return button;
+  }
+
+  function setMode(next: typeof mode): void {
+    if (mode !== next) {
+      mode = next;
+      editor.setLivePreview(mode === 'preview', lineNumbers[mode]);
+    }
+  }
+
+  const preview = item('Live Preview', 'menuitemradio', () =>
+    setMode('preview')
+  );
+  const source = item('Source Mode', 'menuitemradio', () => setMode('source'));
+  const numbers = item('Show Line Numbers', 'menuitemcheckbox', () => {
+    lineNumbers[mode] = !lineNumbers[mode];
+    editor.setLineNumbers(lineNumbers[mode]);
+  });
+  const items = [preview, source, numbers];
+  function refresh(): void {
+    preview.setAttribute('aria-checked', String(mode === 'preview'));
+    source.setAttribute('aria-checked', String(mode === 'source'));
+    numbers.setAttribute('aria-checked', String(lineNumbers[mode]));
+  }
+  function open(index: number): void {
+    menu.hidden = false;
+    trigger.setAttribute('aria-expanded', 'true');
+    items[index].focus({ preventScroll: true });
+  }
+  function close(restoreFocus = false): void {
+    menu.hidden = true;
+    trigger.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) {
+      trigger.focus({ preventScroll: true });
+    }
+  }
+  trigger.addEventListener(
+    'click',
+    () => {
+      if (menu.hidden) {
+        open(0);
+      } else {
+        close(true);
+      }
+    },
+    options
+  );
+  container.addEventListener(
+    'keydown',
+    event => {
+      const index = items.findIndex(
+        button => button === document.activeElement
+      );
+      switch (event.key) {
+        case 'Escape':
+          if (menu.hidden) {
+            return;
+          }
+          close(true);
+          break;
+        case 'ArrowDown':
+          open((index + 1) % items.length);
+          break;
+        case 'ArrowUp':
+          open(index <= 0 ? items.length - 1 : index - 1);
+          break;
+        case 'Home':
+          open(0);
+          break;
+        case 'End':
+          open(items.length - 1);
+          break;
+        case 'Enter':
+        case ' ':
+          event.stopPropagation();
+          return;
+        default:
+          return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+    },
+    options
+  );
+  function closeOutside(event: Event): void {
+    if (!menu.hidden && !event.composedPath().includes(container)) {
+      close();
+    }
+  }
+  document.addEventListener('click', closeOutside, { capture: true, signal });
+  document.addEventListener('focusin', closeOutside, { capture: true, signal });
+
+  refresh();
+  container.append(trigger, menu);
+  return container;
+}
+
 const container = document.getElementById('editor');
 if (!container) {
   throw new Error('Foam Live Editor container is missing.');
 }
 
 const status = document.createElement('p');
-status.className = 'development-preview';
+status.className = 'sync-status';
 status.setAttribute('role', 'status');
+status.hidden = true;
 container.before(status);
 
 const sessionId = container.dataset.sessionId;
 if (!sessionId) {
   status.textContent = 'Error. The editor session is missing.';
+  status.hidden = false;
 } else {
-  status.textContent = 'Loading';
   const vscode = acquireVsCodeApi();
   const draft = readDraft(vscode.getState());
+  const controls = new AbortController();
+  const listen = { signal: controls.signal };
   let disposed = false;
   const editor = createEditor(
     container,
@@ -49,6 +188,8 @@ if (!sessionId) {
     (changes, doc) => sync.localChange(changes, doc),
     () => sync.save()
   );
+  container.prepend(createEditorMenu(editor, controls.signal));
+
   const recovery = document.createElement('section');
   recovery.className = 'recovery';
   recovery.setAttribute('aria-label', 'Draft recovery');
@@ -82,50 +223,66 @@ if (!sessionId) {
     cancel.hidden = !confirming;
   }
   confirmReload(false);
-  reload.addEventListener('click', () => {
-    confirmReload(true);
-    confirm.focus();
-  });
-  cancel.addEventListener('click', () => {
-    confirmReload(false);
-    reload.focus();
-  });
-  confirm.addEventListener('click', () => {
-    void sync.recover().then(() => {
-      if (!disposed) {
-        if (sync.canRecover) {
-          reload.focus();
-        } else if (sync.canEdit) {
-          editor.view.focus();
+  reload.addEventListener(
+    'click',
+    () => {
+      confirmReload(true);
+      confirm.focus();
+    },
+    listen
+  );
+  cancel.addEventListener(
+    'click',
+    () => {
+      confirmReload(false);
+      reload.focus();
+    },
+    listen
+  );
+  confirm.addEventListener(
+    'click',
+    () => {
+      void sync.recover().then(() => {
+        if (!disposed) {
+          if (sync.canRecover) {
+            reload.focus();
+          } else if (sync.canEdit) {
+            editor.view.focus();
+          }
+        }
+      });
+    },
+    listen
+  );
+  let copyAttempt = 0;
+  copy.addEventListener(
+    'click',
+    async () => {
+      const draft = sync.draftForCopy;
+      if (!draft) {
+        return;
+      }
+      const attempt = ++copyAttempt;
+      const { text } = draft;
+      try {
+        await navigator.clipboard.writeText(text);
+        if (!disposed && attempt === copyAttempt) {
+          copyStatus.textContent = 'Draft copied.';
+          manualCopy.hidden = true;
+          manualCopy.value = '';
+        }
+      } catch {
+        if (!disposed && attempt === copyAttempt) {
+          copyStatus.textContent = 'Select and copy the draft text manually.';
+          manualCopy.hidden = false;
+          manualCopy.value = text;
+          manualCopy.focus();
+          manualCopy.select();
         }
       }
-    });
-  });
-  let copyAttempt = 0;
-  copy.addEventListener('click', async () => {
-    const draft = sync.draftForCopy;
-    if (!draft) {
-      return;
-    }
-    const attempt = ++copyAttempt;
-    const { text } = draft;
-    try {
-      await navigator.clipboard.writeText(text);
-      if (!disposed && attempt === copyAttempt) {
-        copyStatus.textContent = 'Draft copied.';
-        manualCopy.hidden = true;
-        manualCopy.value = '';
-      }
-    } catch {
-      if (!disposed && attempt === copyAttempt) {
-        copyStatus.textContent = 'Select and copy the draft text manually.';
-        manualCopy.hidden = false;
-        manualCopy.value = text;
-        manualCopy.focus();
-        manualCopy.select();
-      }
-    }
-  });
+    },
+    listen
+  );
   const rpc = createRpcClient(sessionId, vscode, event => {
     if (event.event === 'document.changed') {
       sync.receivePatch(event.payload);
@@ -147,12 +304,17 @@ if (!sessionId) {
     dispatchRemote: changes => editor.view.dispatch(remoteTransaction(changes)),
     resetHistory: () => editor.resetHistory(),
     setStatus: (next, detail) => {
-      status.textContent =
-        next === 'Synced' && detail
-          ? detail
-          : detail
-          ? `${next}. ${detail}`
-          : next;
+      const visible =
+        !!detail ||
+        next === 'Conflict' ||
+        next === 'Error' ||
+        next === 'Recovering';
+      status.hidden = !visible;
+      status.textContent = visible
+        ? [next === 'Synced' ? undefined : next, detail]
+            .filter(Boolean)
+            .join('. ')
+        : '';
       const draft = sync.draftForCopy;
       recovery.hidden = !draft;
       draftSource.textContent = draft ? `Draft for ${draft.uri}` : '';
@@ -177,6 +339,7 @@ if (!sessionId) {
     'unload',
     () => {
       disposed = true;
+      controls.abort();
       sync.dispose();
       rpc.dispose();
       editor.view.destroy();

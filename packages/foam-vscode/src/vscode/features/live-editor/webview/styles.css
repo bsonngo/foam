@@ -6,6 +6,19 @@ body {
 }
 
 body {
+  --foam-accent: var(
+    --vscode-textLink-foreground,
+    var(--vscode-focusBorder, var(--vscode-editor-foreground))
+  );
+  --foam-token-keyword: #064c91;
+  --foam-token-literal: #126044;
+  --foam-token-string: #922a4f;
+  --foam-token-name: #304c70;
+  --foam-token-property: #146459;
+  --foam-token-function: #765200;
+  --foam-token-type: #65458a;
+  --foam-token-number: #a14318;
+  --foam-token-comment: #525a5c;
   display: flex;
   flex-direction: column;
   height: 100vh;
@@ -13,10 +26,108 @@ body {
   background-color: var(--vscode-editor-background);
 }
 
-.development-preview {
+body.vscode-light {
+  --foam-token-keyword: #b52670;
+  --foam-token-operator: var(--foam-token-keyword);
+  --foam-token-boolean: var(--foam-token-number);
+  --foam-token-literal: var(--foam-token-number);
+  --foam-token-string: #00733d;
+  --foam-token-variable: #006d77;
+  --foam-token-name: var(--foam-token-variable);
+  --foam-token-property: #2458a6;
+  --foam-token-function: #805900;
+  --foam-token-type: #7952b3;
+  --foam-token-number: #a74708;
+  --foam-token-comment: #666666;
+}
+
+body.vscode-dark,
+body.vscode-high-contrast {
+  --foam-token-keyword: #8fcaff;
+  --foam-token-literal: #8fd5b1;
+  --foam-token-string: #ffa8c0;
+  --foam-token-name: #b4cbf2;
+  --foam-token-property: #85d6ca;
+  --foam-token-function: #f3d27f;
+  --foam-token-type: #d2b5ff;
+  --foam-token-number: #ffae78;
+  --foam-token-comment: #afbbb9;
+}
+
+.sync-status {
   margin: 0;
   padding: 0.5rem 0.75rem;
   border-bottom: 1px solid var(--vscode-panel-border);
+}
+
+.editor-menu {
+  flex: none;
+  align-self: flex-end;
+  margin: 2px 8px 0;
+  text-align: end;
+  max-inline-size: calc(100% - 16px);
+}
+
+.editor-menu button {
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.editor-menu > button {
+  inline-size: 24px;
+  block-size: 24px;
+  padding: 0;
+  font: 20px/1 sans-serif;
+}
+
+.editor-menu > button:hover {
+  background: var(--vscode-toolbar-hoverBackground, transparent);
+}
+
+.editor-menu [role='menu'] {
+  padding: 4px;
+  border: 1px solid var(--vscode-menu-border, var(--vscode-panel-border));
+  border-radius: 4px;
+  color: var(--vscode-menu-foreground, var(--vscode-editor-foreground));
+  background: var(--vscode-menu-background, var(--vscode-editor-background));
+  font-family: var(--vscode-font-family, sans-serif);
+  font-size: var(--vscode-font-size, 13px);
+}
+
+.editor-menu [role^='menuitem'] {
+  display: grid;
+  grid-template-columns: 1em 1fr;
+  gap: 0.5em;
+  inline-size: 100%;
+  padding: 0.35em 0.65em;
+  text-align: start;
+}
+
+.editor-menu [role^='menuitem']::before {
+  content: '';
+}
+
+.editor-menu [role^='menuitem'][aria-checked='true']::before {
+  content: '✓';
+}
+
+.editor-menu [role^='menuitem']:is(:hover, :focus-visible) {
+  color: var(
+    --vscode-menu-selectionForeground,
+    var(--vscode-editor-foreground)
+  );
+  background: var(
+    --vscode-menu-selectionBackground,
+    var(--vscode-toolbar-hoverBackground)
+  );
+}
+
+.editor-menu :focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
 }
 
 .recovery {
@@ -57,9 +168,19 @@ body {
 }
 
 #editor {
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
+}
+
+#editor:has(> .foam-live-preview)
+  > .editor-menu:has(> button[aria-expanded='false']) {
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-end: 8px;
+  margin: 0;
+  z-index: 1;
 }
 
 #editor,
@@ -72,6 +193,320 @@ body {
   flex: 1;
 }
 
+.cm-editor:not(.foam-live-preview) .foam-token-heading {
+  font-weight: bold;
+  text-decoration: underline;
+}
+
 #editor .cm-scroller {
   overflow: auto;
+}
+
+#editor .cm-gutters {
+  background: var(
+    --vscode-editorGutter-background,
+    var(--vscode-editor-background)
+  );
+  color: var(
+    --vscode-editorLineNumber-foreground,
+    var(--vscode-editor-foreground)
+  );
+  border-right: 1px solid var(--vscode-editorGroup-border, transparent);
+}
+
+#editor .cm-activeLine,
+#editor .cm-activeLineGutter {
+  background: var(--vscode-editor-lineHighlightBackground, transparent);
+}
+
+#editor .cm-activeLineGutter {
+  color: var(
+    --vscode-editorLineNumber-activeForeground,
+    var(--vscode-editor-foreground)
+  );
+}
+
+#editor .foam-live-preview {
+  /* Keep the floating menu clear of text, code badges, and the scrollbar. */
+  width: calc(100% - 32px);
+  min-width: 0;
+}
+
+#editor .foam-live-preview .cm-scroller {
+  font-family: var(--vscode-font-family, sans-serif);
+  line-height: 1.6;
+}
+
+#editor .foam-live-preview .cm-content {
+  min-width: 0;
+  padding: 12px 8px 16px;
+}
+
+#editor .foam-live-preview .cm-line {
+  padding-inline: 0;
+}
+
+#editor .foam-live-preview .cm-gutters {
+  background: var(--vscode-editor-background);
+  border-right: 0;
+}
+
+#editor .foam-live-preview .cm-foldGutter {
+  flex: 0 0 20px;
+  width: 20px;
+}
+
+#editor
+  .foam-live-preview
+  .cm-foldGutter
+  .cm-gutterElement:has(> .foam-fold-chevron) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+#editor .foam-live-preview .cm-foldGutter .foam-fold-chevron {
+  display: flex;
+  padding: 0;
+  color: var(
+    --vscode-editorGutter-foldingControlForeground,
+    var(--vscode-editor-foreground)
+  );
+  opacity: 0;
+}
+
+#editor .foam-live-preview .cm-gutters:hover .foam-fold-chevron,
+#editor
+  .foam-live-preview.cm-focused[data-foam-input='keyboard']
+  .foam-fold-chevron {
+  opacity: 1;
+}
+
+#editor .foam-live-preview .foam-heading-start {
+  padding-top: 0.55em;
+}
+
+#editor .foam-live-preview .cm-content > .foam-heading-start:first-child {
+  padding-top: 0;
+}
+
+#editor .foam-live-preview .foam-heading-end {
+  padding-bottom: 0.2em;
+}
+
+.foam-heading-1 {
+  font-size: 1.65em;
+  font-weight: 700;
+}
+
+.foam-heading-2 {
+  font-size: 1.45em;
+  font-weight: 700;
+}
+
+.foam-heading-3 {
+  font-size: 1.28em;
+  font-weight: 650;
+}
+
+.foam-heading-4 {
+  font-size: 1.16em;
+  font-weight: 650;
+}
+
+.foam-heading-5 {
+  font-size: 1.08em;
+  font-weight: 600;
+}
+
+.foam-heading-6 {
+  font-size: 1em;
+  font-weight: 600;
+}
+
+.foam-strong {
+  font-weight: 700;
+}
+
+.foam-emphasis {
+  font-style: italic;
+}
+
+.foam-strikethrough {
+  text-decoration: line-through;
+}
+
+.foam-delimiter {
+  color: var(
+    --vscode-editorCodeLens-foreground,
+    var(--vscode-editor-foreground)
+  );
+}
+
+.foam-inline-code,
+.foam-code-line {
+  font-family: var(--vscode-editor-font-family, monospace);
+  background-color: var(--vscode-textCodeBlock-background);
+}
+
+.foam-inline-code {
+  color: var(
+    --vscode-textPreformat-foreground,
+    var(--vscode-editor-foreground)
+  );
+  background-color: var(
+    --vscode-textPreformat-background,
+    var(--vscode-textCodeBlock-background, var(--vscode-editor-background))
+  );
+  border-radius: 0.25em;
+  padding-inline: 0.2em;
+}
+
+#editor .foam-live-preview .foam-code-line {
+  padding-inline: 0.75em;
+}
+
+#editor .foam-live-preview .foam-code-start {
+  padding-top: 0.25em;
+  border-radius: 0.25em 0.25em 0 0;
+}
+
+#editor .foam-live-preview .foam-code-end {
+  padding-bottom: 0.25em;
+  border-radius: 0 0 0.25em 0.25em;
+}
+
+#editor .foam-live-preview .foam-code-start.foam-code-end {
+  border-radius: 0.25em;
+}
+
+.foam-code-badge {
+  position: relative;
+}
+
+.foam-code-badge::after {
+  content: attr(data-foam-code-language);
+  position: absolute;
+  inset-block-start: 0.25em;
+  inset-inline-end: 0.75em;
+  max-width: calc(100% - 1.5em);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+  font-size: 0.85em;
+  color: var(--vscode-descriptionForeground, var(--vscode-editor-foreground));
+}
+
+#editor .foam-live-preview .foam-quote-line {
+  --foam-quote-indent: calc(0.8em * var(--foam-quote-depth));
+  padding-inline-start: var(--foam-quote-indent);
+  background-color: var(--vscode-textBlockQuote-background, transparent);
+  background-image: repeating-linear-gradient(
+    to right,
+    var(--foam-accent) 0 2px,
+    transparent 2px 0.8em
+  );
+  background-size: var(--foam-quote-indent) 100%;
+  background-repeat: no-repeat;
+}
+
+#editor .foam-live-preview .foam-code-line.foam-quote-line {
+  padding-inline-start: calc(var(--foam-quote-indent) + 0.75em);
+  background-color: var(--vscode-textCodeBlock-background);
+}
+
+body.vscode-light #editor .foam-live-preview .foam-code-line {
+  --foam-code-border: color-mix(
+    in srgb,
+    var(--vscode-editorWidget-border, #d7d7d7) 25%,
+    #dedede
+  );
+  background-color: #f6f6f6;
+  background-color: color-mix(
+    in srgb,
+    var(--vscode-textCodeBlock-background, #f6f6f6) 15%,
+    #f6f6f6
+  );
+  box-shadow: inset 1px 0 var(--foam-code-border),
+    inset -1px 0 var(--foam-code-border),
+    inset 0 var(--foam-code-top-edge, 0px) var(--foam-code-border),
+    inset 0 var(--foam-code-bottom-edge, 0px) var(--foam-code-border);
+}
+
+body.vscode-light .foam-code-start {
+  --foam-code-top-edge: 1px;
+}
+
+body.vscode-light .foam-code-end {
+  --foam-code-bottom-edge: -1px;
+}
+
+.foam-list-bullet {
+  position: relative;
+  color: transparent;
+}
+
+.foam-list-bullet::before {
+  content: '•';
+  position: absolute;
+  inset-inline-start: 0;
+  color: var(--vscode-textLink-foreground, var(--vscode-editor-foreground));
+}
+
+.foam-list-number {
+  font-variant-numeric: tabular-nums;
+}
+
+.foam-task-checkbox {
+  appearance: none;
+  display: inline-grid;
+  place-content: center;
+  box-sizing: border-box;
+  width: 1em;
+  height: 1em;
+  margin: 0;
+  vertical-align: middle;
+  background: transparent;
+  border: 1px solid
+    var(--vscode-checkbox-border, var(--vscode-editor-foreground));
+  border-radius: 0.2em;
+  font: inherit;
+  cursor: pointer;
+}
+
+.foam-task-checkbox:checked {
+  background: var(--foam-accent);
+  border-color: var(--foam-accent);
+}
+
+.foam-task-checkbox:checked::before {
+  content: '';
+  width: 0.45em;
+  height: 0.25em;
+  border: solid var(--vscode-editor-background, Canvas);
+  border-width: 0 0 0.12em 0.12em;
+  transform: translateY(-0.05em) rotate(-45deg);
+}
+
+.foam-task-completed {
+  text-decoration: line-through;
+  opacity: 0.7;
+}
+
+.foam-task-checkbox:disabled {
+  cursor: default;
+}
+
+.foam-task-checkbox:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 2px;
+}
+
+.foam-link,
+.foam-wikilink {
+  color: var(--foam-accent);
+  text-decoration: underline;
 }
