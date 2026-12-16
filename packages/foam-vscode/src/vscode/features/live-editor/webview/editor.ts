@@ -1,3 +1,5 @@
+/// <reference lib="dom" />
+
 import { defaultKeymap, historyKeymap, redo, undo } from '@codemirror/commands';
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown';
 import {
@@ -14,6 +16,7 @@ import {
   highlightActiveLineGutter,
   keymap,
   lineNumbers,
+  ViewPlugin,
 } from '@codemirror/view';
 import type { EditorViewConfig } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
@@ -95,6 +98,144 @@ const highlightStyle = HighlightStyle.define([
 ]);
 
 const markdownConfig = { base: markdownLanguage, codeLanguages: codeLanguage };
+
+const webviewDragSelection = ViewPlugin.define(view => {
+  const content = view.contentDOM;
+  const doc = content.ownerDocument;
+  const win = doc.defaultView!;
+  const listeners = new AbortController();
+  const options = { signal: listeners.signal };
+  let start: PointerEvent | undefined;
+  let selecting = false;
+  let moved = false;
+  let releaseTimer: number | undefined;
+
+  function clear() {
+    const pointerId = start?.pointerId;
+    start = undefined;
+    selecting = moved = false;
+    win.clearTimeout(releaseTimer);
+    releaseTimer = undefined;
+    if (pointerId !== undefined && content.hasPointerCapture(pointerId)) {
+      content.releasePointerCapture(pointerId);
+    }
+  }
+
+  function finish() {
+    const needsMouseup = selecting && moved;
+    clear();
+    if (needsMouseup) {
+      doc.dispatchEvent(
+        new MouseEvent('mouseup', { button: 0, buttons: 0, cancelable: true })
+      );
+    }
+  }
+
+  function finishAfterNativeMouseup() {
+    if (start && releaseTimer === undefined) {
+      // The compatibility mouseup can follow pointerup and lostpointercapture.
+      releaseTimer = win.setTimeout(finish, 0);
+    }
+  }
+
+  content.addEventListener(
+    'pointerdown',
+    event => {
+      if (
+        !event.isPrimary ||
+        event.pointerType !== 'mouse' ||
+        event.button !== 0
+      ) {
+        return;
+      }
+      finish();
+      const target = event.target;
+      if (
+        !(target instanceof Element) ||
+        !target.closest('.cm-line') ||
+        target.closest(
+          '[contenteditable="false"], [draggable="true"], a, button, input, select, textarea, label, audio, video, .foam-link, .foam-wikilink'
+        )
+      ) {
+        return;
+      }
+      const selection = view.state.selection.main;
+      if (!selection.empty) {
+        const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+        if (pos === null || (pos >= selection.from && pos <= selection.to)) {
+          return;
+        }
+      }
+      start = event;
+    },
+    options
+  );
+  doc.addEventListener(
+    'mousedown',
+    event => {
+      // CodeMirror prevents mousedown when it takes over mouse selection.
+      if (start && event.button === 0 && event.target === start.target) {
+        selecting = event.defaultPrevented;
+      }
+    },
+    options
+  );
+  doc.addEventListener(
+    'pointermove',
+    event => {
+      if (!start || event.pointerId !== start.pointerId || !selecting) {
+        return;
+      }
+      if (!(event.buttons & 1)) {
+        finishAfterNativeMouseup();
+      } else if (
+        !moved &&
+        (event.clientX !== start.clientX || event.clientY !== start.clientY)
+      ) {
+        moved = true;
+        try {
+          // CodeMirror can replace the line and inline decorations during a drag.
+          content.setPointerCapture(event.pointerId);
+        } catch (error) {
+          // The pointer can already be inactive when capture is requested.
+          if (
+            !(error instanceof DOMException) ||
+            error.name !== 'NotFoundError'
+          ) {
+            throw error;
+          }
+        }
+      }
+    },
+    options
+  );
+  const onPointerEnd = (event: PointerEvent) => {
+    if (event.pointerId === start?.pointerId) {
+      finishAfterNativeMouseup();
+    }
+  };
+  doc.addEventListener('pointerup', onPointerEnd, options);
+  doc.addEventListener('pointercancel', onPointerEnd, options);
+  content.addEventListener('lostpointercapture', onPointerEnd, options);
+  doc.addEventListener(
+    'mouseup',
+    event => {
+      if (start && event.button === 0) {
+        clear();
+      }
+    },
+    { ...options, capture: true }
+  );
+  win.addEventListener('blur', finishAfterNativeMouseup, options);
+  content.addEventListener('blur', finishAfterNativeMouseup, options);
+
+  return {
+    destroy() {
+      listeners.abort();
+      clear();
+    },
+  };
+});
 
 const previewFoldGutter = foldGutter({
   markerDOM(open) {
@@ -200,6 +341,7 @@ export function createEditor(
       editorHistory.extension,
       editorKeymap(onSave),
       EditorView.lineWrapping,
+      webviewDragSelection,
       editorTheme,
       syntaxHighlighting(highlightStyle),
       EditorView.updateListener.of(update => {
