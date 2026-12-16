@@ -24,6 +24,7 @@ import { createEditorHistory, isLocalChange } from './document-sync';
 import { livePreview } from './rendering';
 import { codeLanguage } from './rendering/languages';
 import { wikilinkSyntax } from './rendering/links';
+import { blockProbe, inlineProbe } from './rendering/prototype-decorations';
 
 const editorTheme = EditorView.theme({
   '&': {
@@ -269,6 +270,8 @@ export const previewMode = [
   markdown({ ...markdownConfig, extensions: wikilinkSyntax }),
   previewFoldGutter,
   livePreview,
+  blockProbe,
+  inlineProbe,
   EditorView.editorAttributes.of({ class: 'foam-live-preview' }),
   EditorView.domEventObservers({
     keydown(_event, view) {

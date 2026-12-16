@@ -505,6 +505,29 @@ body.vscode-light .foam-code-end {
   outline-offset: 2px;
 }
 
+.foam-widget-probe-inline {
+  display: inline-block;
+  margin-inline-start: 0.25em;
+  padding-inline: 0.35em;
+  border: 1px solid var(--vscode-editorWidget-border, currentColor);
+  border-radius: 0.25em;
+  font-size: 0.8em;
+  line-height: 1.2;
+  pointer-events: none;
+  user-select: none;
+}
+
+.foam-widget-probe-block {
+  box-sizing: border-box;
+  height: 40px;
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--vscode-editorWidget-border, currentColor);
+  contain: layout style;
+  pointer-events: none;
+  user-select: none;
+}
+
 .foam-link,
 .foam-wikilink {
   color: var(--foam-accent);
