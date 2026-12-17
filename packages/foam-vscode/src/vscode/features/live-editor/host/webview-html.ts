@@ -1,5 +1,13 @@
 import * as vscode from 'vscode';
 
+function escapeAttribute(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
 export function getWebviewHtml(
   webview: vscode.Webview,
   extensionUri: vscode.Uri,
@@ -26,19 +34,29 @@ export function getWebviewHtml(
   const styleUri = webview.asWebviewUri(
     vscode.Uri.joinPath(assetRoot, 'styles.css')
   );
+  const katexStyleUri = webview.asWebviewUri(
+    vscode.Uri.joinPath(assetRoot, 'katex', 'katex.min.css')
+  );
 
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src 'nonce-${nonce}'; img-src blob:; media-src blob:;">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${
+    webview.cspSource
+  } 'unsafe-inline'; font-src ${
+    webview.cspSource
+  }; script-src 'nonce-${nonce}'; img-src blob:; media-src blob:;">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Foam Live Preview</title>
-  <link rel="stylesheet" href="${styleUri}">
+  <link rel="stylesheet" href="${escapeAttribute(katexStyleUri.toString())}">
+  <link rel="stylesheet" href="${escapeAttribute(styleUri.toString())}">
 </head>
 <body>
-  <div id="editor" data-session-id="${sessionId}"></div>
-  <script nonce="${nonce}" src="${scriptUri}"></script>
+  <div id="editor" data-session-id="${escapeAttribute(sessionId)}"></div>
+  <script nonce="${nonce}" src="${escapeAttribute(
+    scriptUri.toString()
+  )}"></script>
 </body>
 </html>`;
 }

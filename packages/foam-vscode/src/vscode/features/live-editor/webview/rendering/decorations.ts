@@ -9,6 +9,8 @@ import { decorateInline } from './inline';
 import { isStandaloneImage, readInlineImage } from './images';
 import { isImageSyntaxShown } from './image-syntax';
 import { decorateLink } from './links';
+import { decorateMath } from './math';
+import { isInsideBlockMath } from './math-blocks';
 
 export interface Span {
   from: number;
@@ -134,6 +136,12 @@ export function previewDecorations(
           return false;
         }
         if (decorateLink(node, decorations) === false) {
+          return false;
+        }
+        if (
+          !isInsideBlockMath(state, node.from) &&
+          decorateMath(node, decorations) === false
+        ) {
           return false;
         }
         if (node.name === 'Task') {

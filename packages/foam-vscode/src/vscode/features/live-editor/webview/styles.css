@@ -686,3 +686,56 @@ body.vscode-light .foam-code-end {
 .foam-media-link:focus-visible {
   outline: 1px solid var(--vscode-focusBorder);
 }
+
+.foam-math {
+  cursor: pointer;
+}
+
+.foam-math-inline {
+  display: inline-block;
+}
+
+.foam-math-display {
+  box-sizing: border-box;
+  position: relative;
+  display: block;
+  inline-size: 100%;
+  max-inline-size: 100%;
+  margin: 0.35em 0;
+  text-align: center;
+  padding: 1.35em 0.75em 0.75em;
+  border: 1px solid
+    var(--vscode-editorWidget-border, var(--vscode-editor-foreground));
+  border-radius: 0.3em;
+  overflow: clip;
+}
+
+.foam-math-source-button {
+  position: absolute;
+  top: 0.25em;
+  right: 0.25em;
+  z-index: 1;
+  opacity: 0;
+  pointer-events: none;
+  border: 0;
+  padding: 0.15em 0.35em;
+  color: var(--vscode-editor-foreground);
+  background: var(--vscode-editorWidget-background);
+  cursor: pointer;
+}
+
+.foam-math-display:hover .foam-math-source-button,
+.foam-math-display:focus-within .foam-math-source-button {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.foam-math-display .katex-display {
+  margin: 0;
+  max-inline-size: 100%;
+}
+
+.foam-math-error {
+  font-family: var(--vscode-editor-font-family, monospace);
+  color: var(--vscode-editorError-foreground, #f14c4c);
+}

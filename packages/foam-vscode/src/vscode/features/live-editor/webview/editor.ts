@@ -31,6 +31,8 @@ import { mediaLinkInteractions } from './rendering/media-links';
 import type { MediaLoader } from './rendering/media-widget';
 import { codeLanguage } from './rendering/languages';
 import { wikilinkSyntax } from './rendering/links';
+import { mathSourceState, mathSyntax } from './rendering/math';
+import { blockMath } from './rendering/math-blocks';
 
 const editorTheme = EditorView.theme({
   '&': {
@@ -247,10 +249,12 @@ const webviewDragSelection = ViewPlugin.define(view => {
 export const previewMode = [
   markdown({
     ...markdownConfig,
-    extensions: [wikilinkSyntax, mediaEmbedSyntax],
+    extensions: [wikilinkSyntax, mediaEmbedSyntax, mathSyntax],
   }),
   imageSyntax,
   imageSyntaxInteraction,
+  mathSourceState,
+  blockMath,
   livePreview,
   EditorView.editorAttributes.of({ class: 'foam-live-preview' }),
 ];

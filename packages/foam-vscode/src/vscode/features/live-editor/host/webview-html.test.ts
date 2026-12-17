@@ -13,12 +13,15 @@ test('live editor CSP allows only Blob images and keeps script restrictions', ()
   const csp = html.match(/Content-Security-Policy" content="([^"]+)"/)?.[1];
   expect(csp).toContain("default-src 'none'");
   expect(csp).toContain("style-src vscode-webview-resource: 'unsafe-inline'");
+  expect(csp).toContain('font-src vscode-webview-resource:');
   expect(csp).toMatch(/script-src 'nonce-[^']+'/);
   expect(csp).toContain('img-src blob:');
   expect(csp).toContain('media-src blob:');
+  expect(csp).not.toMatch(/font-src[^;]*(?:\*|https:|file:|data:)/);
   expect(csp).not.toMatch(/media-src[^;]*(?:\*|https:|file:|data:)/);
   expect(csp).not.toMatch(/img-src[^;]*(?:\*|https:|file:|data:)/);
   expect(csp).not.toContain('unsafe-eval');
+  expect(html).toContain('katex/katex.min.css');
 });
 
 test('custom editor keeps localResourceRoots limited to its bundled assets', () => {

@@ -1100,6 +1100,7 @@
     "github-slugger": "^1.4.0",
     "gray-matter": "^4.0.2",
     "js-sha1": "^0.7.0",
+    "katex": "^0.16.47",
     "lodash": "^4.17.21",
     "lru-cache": "^11.0.0",
     "markdown-it-footnote": "^4.0.0",
