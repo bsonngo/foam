@@ -33,6 +33,9 @@ import { codeLanguage } from './rendering/languages';
 import { wikilinkSyntax } from './rendering/links';
 import { mathSourceState, mathSyntax } from './rendering/math';
 import { blockMath } from './rendering/math-blocks';
+import { mermaidSourceState } from './rendering/mermaid';
+import type { MermaidRenderer } from './rendering/mermaid';
+import { blockMermaid, createBlockMermaid } from './rendering/mermaid-blocks';
 
 const editorTheme = EditorView.theme({
   '&': {
@@ -255,6 +258,8 @@ export const previewMode = [
   imageSyntaxInteraction,
   mathSourceState,
   blockMath,
+  mermaidSourceState,
+  blockMermaid,
   livePreview,
   EditorView.editorAttributes.of({ class: 'foam-live-preview' }),
 ];
@@ -269,12 +274,17 @@ export const sourceMode = [
 function previewModeWithImages(
   images: ImageLoader,
   media?: MediaLoader,
-  openMedia?: (destination: string) => Promise<void>
+  openMedia?: (destination: string) => Promise<void>,
+  mermaidRenderer?: MermaidRenderer
 ) {
   return [
-    ...previewMode.map(extension =>
-      extension === livePreview ? createLivePreview(images) : extension
-    ),
+    ...previewMode.map(extension => {
+      if (extension === livePreview) return createLivePreview(images);
+      if (extension === blockMermaid && mermaidRenderer) {
+        return createBlockMermaid(mermaidRenderer);
+      }
+      return extension;
+    }),
     blockImages(images),
     ...(media ? [blockMedia(media)] : []),
     ...(media && openMedia ? [mediaLinkInteractions(media, openMedia)] : []),
@@ -318,14 +328,15 @@ export function createEditor(
   onSave: () => Promise<void>,
   images?: ImageLoader,
   media?: MediaLoader,
-  openMedia?: (destination: string) => Promise<void>
+  openMedia?: (destination: string) => Promise<void>,
+  mermaidRenderer?: MermaidRenderer
 ) {
   const editing = new Compartment();
   const preview = new Compartment();
   const numbers = new Compartment();
   const editorHistory = createEditorHistory();
   const liveMode = images
-    ? previewModeWithImages(images, media, openMedia)
+    ? previewModeWithImages(images, media, openMedia, mermaidRenderer)
     : previewMode;
   const editability = (editable: boolean) => [
     EditorState.readOnly.of(!editable),

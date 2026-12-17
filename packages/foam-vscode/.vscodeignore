@@ -3,8 +3,11 @@
 .vscode-test-user-data/**
 out/test/**
 out/live-editor-smoke/**
+out/live-editor-probe/**
+out/ui-test-results/**
 out/**/*.test.*
 out/**/*.spec.*
+out/**/*.ui.js
 test-data/**
 src/**
 jest.config.js

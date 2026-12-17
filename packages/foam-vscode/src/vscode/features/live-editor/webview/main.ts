@@ -4,6 +4,7 @@ import { createEditor } from './editor';
 import { createRpcClient } from './rpc-client';
 import { createImageResourceClient } from './image-resources';
 import { createMediaResourceClient } from './media-resources';
+import { defaultMermaidRenderer } from './rendering/mermaid-renderer';
 
 declare function acquireVsCodeApi(): {
   postMessage(message: unknown): void;
@@ -200,7 +201,8 @@ if (!sessionId) {
     () => sync.save(),
     images,
     media,
-    destination => rpc.request('media.open', { destination }).then(() => {})
+    destination => rpc.request('media.open', { destination }).then(() => {}),
+    defaultMermaidRenderer
   );
   container.prepend(createEditorMenu(editor, controls.signal));
 

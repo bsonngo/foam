@@ -23,6 +23,11 @@ interface BlockMathState {
 
 const fenceLine = /^\s{0,3}\$\$\s*$/;
 
+function sourceWidgetPosition(state: EditorState, to: number): number {
+  const line = state.doc.lineAt(to);
+  return line.to === to && to < state.doc.length ? to + 1 : to;
+}
+
 function isInsideCodeBlock(state: EditorState, pos: number): boolean {
   for (
     let node: ReturnType<typeof syntaxTree>['topNode'] | null = syntaxTree(
@@ -106,7 +111,7 @@ function buildDecorations(
         ),
         block: true,
         side: 1,
-      }).range(source.to)
+      }).range(sourceWidgetPosition(state, source.to))
     );
   }
   for (const block of blocks) {
@@ -116,7 +121,7 @@ function buildDecorations(
           widget: new MathWidget(block.latex, true, block.from, block.to),
           block: true,
           side: 1,
-        }).range(block.to)
+        }).range(sourceWidgetPosition(state, block.to))
       );
       continue;
     }

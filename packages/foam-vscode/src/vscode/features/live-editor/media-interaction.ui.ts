@@ -1,6 +1,56 @@
+import type { EditorView } from '@codemirror/view';
 import { expect, test } from 'vitest';
 import { openVSCode } from '../../../test/ui/vscode-window';
 import { pcmWav } from './test/pcm-wav';
+
+test('maps Markdown clicks below audio and video embeds to their source lines', async () => {
+  const vscode = await openVSCode({
+    files: {
+      'note.md': [
+        'Before embeds',
+        '![Audio](./clip.wav)',
+        'After audio',
+        '![[./missing.mp4]]',
+        'After video',
+        'Final line',
+      ].join('\n'),
+      'clip.wav': pcmWav(),
+    },
+  });
+  await vscode.openFile('note.md');
+  await vscode.runCommand('View: Reopen Editor With...');
+  await vscode.page.getByRole('option', { name: /Foam Live Preview/ }).click();
+  const frame = await vscode.webview('.foam-live-preview');
+  await frame.locator('.foam-audio-widget audio').waitFor();
+  await frame.locator('.foam-audio-widget .foam-media-status').waitFor({
+    state: 'detached',
+  });
+  await frame.locator('.foam-video-widget.foam-media-error').waitFor();
+
+  for (const text of ['Before embeds', 'After audio', 'After video']) {
+    const line = frame.getByText(text, { exact: true });
+    await line.scrollIntoViewIfNeeded();
+    const { offset, expected, mapped } = await line.evaluate(element => {
+      const content = element.closest('.cm-content') as HTMLElement & {
+        cmTile: { root: { view: EditorView } };
+      };
+      const view = content.cmTile.root.view;
+      const from = view.posAtDOM(element);
+      const rect = element.getBoundingClientRect();
+      const pos = view.posAtCoords({
+        x: rect.left + 12,
+        y: rect.top + rect.height * 0.75,
+      });
+      return {
+        offset: rect.top - view.documentTop - view.lineBlockAt(from).top,
+        expected: view.state.doc.lineAt(from).number,
+        mapped: pos === null ? null : view.state.doc.lineAt(pos).number,
+      };
+    });
+    expect({ text, mapped }).toEqual({ text, mapped: expected });
+    expect(Math.abs(offset)).toBeLessThan(1);
+  }
+});
 
 test('media link previews on hover, remains open across the pointer gap, and opens a VS Code tab', async () => {
   const vscode = await openVSCode({

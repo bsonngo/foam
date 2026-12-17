@@ -2,6 +2,16 @@
 
 Guidance for coding agents working in this repository — Claude Code, Codex, Cursor, Copilot, or anything else that reads this file. The same rules apply to humans; [CONTRIBUTING.md](CONTRIBUTING.md) covers setup and the PR flow.
 
+## Project Scope and Engineering Principles
+
+- Target: Foam extension for VS Code Desktop.
+- VS Code Web deployment, standalone web apps, and external App Bridge are out of scope.
+- Webview and Host/RPC remain internal extension architecture.
+- Follow the seven-phase roadmap in [readme.md](readme.md).
+- Prioritize maintainability, extensibility, modularity, loose coupling, data integrity, reliability, and performance.
+- Prefer module-owned changes, reuse existing Foam Core, and avoid unnecessary refactoring.
+- Protect existing behavior with regression tests.
+
 ## How to work
 
 **Build the smallest thing that covers today's behavior.** Don't add UI affordances nobody asked for. Don't parameterize or scope for cases the runtime never exercises (per-workspace state in a single-workspace extension, per-folder watchers with an identical glob). Don't add machinery for hypothetical futures. If you think generality will be needed later, say so and leave it out — it can be added when something actually requires it.

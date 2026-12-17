@@ -272,6 +272,59 @@ test('display math source reveal keeps the rendered widget below editable source
   expect(shown.field(blockMath).decorations.size).toBe(1);
 });
 
+test('places a revealed single-line display widget after its line break', () => {
+  const doc = '$$x^2$$\nMarkdown below';
+  const state = EditorState.create({
+    doc,
+    extensions: [
+      markdown({ extensions: [mathSyntax] }),
+      mathSourceState,
+      blockMath,
+    ],
+  });
+  const shown = state.update({
+    effects: showMathSource.of({ from: 0, to: 7 }),
+    selection: { anchor: 2 },
+  }).state;
+  const widgets: number[] = [];
+  shown
+    .field(blockMath)
+    .decorations.between(0, shown.doc.length, (from, to) => {
+      if (from === to) widgets.push(from);
+    });
+
+  expect(widgets).toEqual([8]);
+});
+
+test('keeps adjacent display blocks valid when only the first source is revealed', () => {
+  const doc = '$$\na\n$$\n$$\nb\n$$';
+  const firstTo = doc.indexOf('$$', 2) + 2;
+  const state = EditorState.create({
+    doc,
+    extensions: [
+      markdown({ extensions: [mathSyntax] }),
+      mathSourceState,
+      blockMath,
+    ],
+  });
+
+  const shown = state.update({
+    effects: showMathSource.of({ from: 0, to: firstTo }),
+    selection: { anchor: 3 },
+  }).state;
+  const widgets: number[] = [];
+  shown
+    .field(blockMath)
+    .decorations.between(0, shown.doc.length, (from, to, value) => {
+      if (from === to && value.spec.widget instanceof MathWidget) {
+        widgets.push(from);
+      }
+    });
+
+  expect(widgets).toEqual([firstTo + 1]);
+  expect(shown.field(blockMath).decorations.size).toBe(2);
+});
+
 test('display math source reveal clears when selection leaves the expression', () => {
   const doc = '$$x^2$$ outside';
   const state = EditorState.create({
