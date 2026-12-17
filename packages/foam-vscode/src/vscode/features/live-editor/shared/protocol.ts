@@ -8,6 +8,29 @@ export const MAX_IMAGE_BYTES = 1024 * 1024;
 export const MAX_IMAGE_DESTINATION_LENGTH = 2048;
 export const MAX_MEDIA_BYTES = 5 * 1024 * 1024;
 export const MAX_MEDIA_DESTINATION_LENGTH = 2048;
+export const MAX_EMBED_DESTINATION_LENGTH = 2048;
+export const MAX_EMBED_CONTENT_BYTES = 256 * 1024;
+export const MAX_EMBED_SUBSCRIPTIONS = 512;
+
+export type NoteEmbedStatus =
+  | 'ok'
+  | 'missing'
+  | 'ambiguous'
+  | 'unsafe'
+  | 'error'
+  | 'truncated'
+  | 'cycle'
+  | 'depth';
+
+export type NoteEmbedReason = 'note' | 'fragment' | 'path' | 'scheme' | 'read';
+
+/** Markdown source returned by the Host note embed resolver. */
+export interface NoteEmbedRpcResult {
+  status: NoteEmbedStatus;
+  content: string;
+  displayTitle?: string;
+  reason?: NoteEmbedReason;
+}
 
 export type MediaMime = 'video/mp4' | 'audio/mpeg' | 'audio/wav' | 'audio/ogg';
 
@@ -110,9 +133,18 @@ interface RpcMethodMap {
     params: { destination: string };
     result: { opened: boolean };
   };
+  'embed.resolve': {
+    params: { destination: string; subscriptionId?: string };
+    result: NoteEmbedRpcResult;
+  };
+  'embed.open': {
+    params: { destination: string };
+    result: { opened: boolean };
+  };
 }
 
 interface HostEventMap {
+  'embed.invalidated': { ids: string[] | null };
   'document.changed': DocumentPatch;
   'document.status': { revision: DocumentRevision; status: DocumentStatus };
 }

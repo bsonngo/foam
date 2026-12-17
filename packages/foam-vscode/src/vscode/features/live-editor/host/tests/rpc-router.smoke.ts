@@ -1,7 +1,12 @@
 import { deepEqual, equal, fail } from 'node:assert/strict';
 import { test } from 'node:test';
+import { URI } from '@foam/core';
 import { PROTOCOL_VERSION, RPC_CHANNEL } from '../../shared/protocol';
-import type { DocumentSnapshot, RpcRequest } from '../../shared/protocol';
+import type {
+  DocumentSnapshot,
+  RpcRequest,
+  RpcResponse,
+} from '../../shared/protocol';
 import type { DocumentSyncSession } from '../document-sync';
 import { createRpcRouter } from '../rpc-router';
 
@@ -83,6 +88,255 @@ function mediaRouter(
     open
   );
 }
+
+type EmbedResult = {
+  status: 'ok' | 'missing' | 'error';
+  content: string;
+  targetUri?: URI;
+  displayTitle?: string;
+  reason?: 'note' | 'read';
+};
+
+function noteEmbedRouter(
+  resolve?: (destination: string) => Promise<EmbedResult>,
+  sessionId: string = envelope.sessionId,
+  open?: (uri: URI) => Promise<void>,
+  track?: (id: string) => (uri?: URI) => void
+) {
+  return createRpcRouter(
+    sessionId,
+    {
+      getSnapshot: () => snapshot,
+      reload: async () => snapshot,
+      apply: () => fail('Unexpected document mutation'),
+      save: () => fail('Unexpected document mutation'),
+      dispose: () => {},
+    },
+    undefined,
+    undefined,
+    undefined,
+    resolve,
+    open,
+    track
+  );
+}
+
+test('tracks the resolver target under an opaque ID only in the active session', async () => {
+  const target = URI.file('/workspace/target.md').with({ fragment: '^block' });
+  const tracked: Array<[string, URI | undefined]> = [];
+  const router = noteEmbedRouter(
+    async () => ({ status: 'ok', content: 'Body', targetUri: target }),
+    envelope.sessionId,
+    undefined,
+    id => uri => tracked.push([id, uri])
+  );
+  const request = {
+    ...embedRequest(),
+    params: { destination: '![[target#^block]]', subscriptionId: 'embed-1' },
+  };
+  await router.handle(request);
+  await router.handle(ready);
+  equal(router.handle({ ...request, sessionId: 'stale' }), undefined);
+  const result = await router.handle(request);
+  if (!isEmbedSuccess(result)) fail('expected note content');
+  deepEqual(result.result, { status: 'ok', content: 'Body' });
+  deepEqual(tracked, [['embed-1', target]]);
+  router.dispose();
+  equal(router.handle(request), undefined);
+});
+
+test('embed.open opens only a resolved note after handshake and drops a disposed request', async () => {
+  const targetUri = URI.file('/workspace/target.md').with({
+    fragment: '^block',
+  });
+  const opened: URI[] = [];
+  let finish!: (result: EmbedResult) => void;
+  const router = noteEmbedRouter(
+    destination =>
+      destination === '![[pending]]'
+        ? new Promise(resolve => {
+            finish = resolve;
+          })
+        : Promise.resolve(
+            destination === '![[missing]]'
+              ? { status: 'missing', content: '', targetUri }
+              : { status: 'ok', content: '', targetUri }
+          ),
+    envelope.sessionId,
+    async uri => {
+      opened.push(uri);
+    }
+  );
+  const request = { ...embedRequest(), method: 'embed.open' };
+  const early = await router.handle(request);
+  equal(early?.ok, false);
+  await router.handle(ready);
+  equal(router.handle({ ...request, sessionId: 'stale' }), undefined);
+  const missing = await router.handle({
+    ...request,
+    params: { destination: '![[missing]]' },
+  });
+  if (missing?.ok !== true || missing.method !== 'embed.open')
+    fail('expected open result');
+  deepEqual(missing.result, { opened: false });
+  const response = await router.handle(request);
+  if (response?.ok !== true || response.method !== 'embed.open')
+    fail('expected open result');
+  deepEqual(response.result, { opened: true });
+  deepEqual(opened, [targetUri.with({ fragment: '' })]);
+  const pending = router.handle({
+    ...request,
+    params: { destination: '![[pending]]' },
+  });
+  router.dispose();
+  finish({ status: 'ok', content: '', targetUri });
+  equal(await pending, undefined);
+  equal(opened.length, 1);
+});
+
+function isEmbedSuccess(
+  response: RpcResponse | undefined
+): response is Extract<RpcResponse, { method: 'embed.resolve'; ok: true }> {
+  return response?.ok === true && response.method === 'embed.resolve';
+}
+
+function embedRequest(sessionId: string = envelope.sessionId) {
+  return {
+    ...ready,
+    sessionId,
+    method: 'embed.resolve',
+    params: { destination: '![[target]]' },
+  };
+}
+
+test('embed.resolve requires the active session and propagates resolver statuses', async () => {
+  const destinations: string[] = [];
+  const router = noteEmbedRouter(async destination => {
+    destinations.push(destination);
+    if (destination === '![[read-error]]') {
+      return { status: 'error', content: '', reason: 'read' };
+    }
+    return {
+      status: 'missing',
+      content: '',
+      targetUri: URI.file('/private/target.md'),
+      reason: 'note',
+    };
+  });
+  const request = embedRequest();
+
+  const early = await router.handle(request);
+  if (early?.ok !== false) fail('expected unavailable session');
+  equal(early.error.code, 'INVALID_SESSION');
+  await router.handle(ready);
+  equal(router.handle({ ...request, sessionId: 'stale-session' }), undefined);
+  equal(
+    router.handle({
+      ...request,
+      params: {
+        destination: '![[target]]',
+        sourceUri: 'file:///private/source.md',
+      },
+    }),
+    undefined
+  );
+
+  const result = await router.handle(request);
+  if (result?.ok !== true || result.method !== 'embed.resolve')
+    fail('expected embed response');
+  deepEqual(result.result, {
+    status: 'missing',
+    content: '',
+    reason: 'note',
+  });
+  deepEqual(destinations, ['![[target]]']);
+
+  const errored = await router.handle({
+    ...request,
+    id: 'embed-error-1',
+    params: { destination: '![[read-error]]' },
+  });
+  if (errored?.ok !== true || errored.method !== 'embed.resolve')
+    fail('expected embed status response');
+  deepEqual(errored.result, {
+    status: 'error',
+    content: '',
+    reason: 'read',
+  });
+  router.dispose();
+});
+
+test('each open editor session resolves only through its captured document', async () => {
+  const requested: string[] = [];
+  const routerA = noteEmbedRouter(async () => {
+    requested.push('document-A');
+    return { status: 'ok', content: '# A' };
+  }, 'session-A');
+  const routerB = noteEmbedRouter(async () => {
+    requested.push('document-B');
+    return { status: 'ok', content: '# B' };
+  }, 'session-B');
+  await routerA.handle({ ...ready, sessionId: 'session-A' });
+  await routerB.handle({ ...ready, sessionId: 'session-B' });
+
+  const responseA = await routerA.handle(embedRequest('session-A'));
+  const responseB = await routerB.handle(embedRequest('session-B'));
+
+  if (!isEmbedSuccess(responseA) || !isEmbedSuccess(responseB))
+    fail('expected both session-bound embed responses');
+  equal(responseA.result.content, '# A');
+  equal(responseB.result.content, '# B');
+  deepEqual(requested, ['document-A', 'document-B']);
+  routerA.dispose();
+  routerB.dispose();
+});
+
+test('embed.resolve reports Foam unavailability without exposing host paths', async () => {
+  const router = noteEmbedRouter(async () => {
+    throw new Error('Foam workspace unavailable at C:/private/workspace');
+  });
+  await router.handle(ready);
+
+  const result = await router.handle(embedRequest());
+
+  if (result?.ok !== false) fail('expected safe RPC failure');
+  deepEqual(result.error, {
+    code: 'EMBED_RESOLVE_FAILURE',
+    message: 'The note embed could not be resolved.',
+  });
+  router.dispose();
+});
+
+test('embed.resolve hides resolver exception details', async () => {
+  const router = noteEmbedRouter(async () => {
+    throw new Error('C:/private/notes/target.md read failed');
+  });
+  await router.handle(ready);
+
+  const result = await router.handle(embedRequest());
+
+  if (result?.ok !== false) fail('expected safe RPC failure');
+  equal(result.error.message.includes('private'), false);
+  router.dispose();
+});
+
+test('embed.resolve drops a late response after session disposal', async () => {
+  let finish: (result: EmbedResult) => void = () =>
+    fail('no pending embed request');
+  const router = noteEmbedRouter(
+    () =>
+      new Promise(resolve => {
+        finish = resolve;
+      })
+  );
+  await router.handle(ready);
+  const pending = router.handle(embedRequest());
+  router.dispose();
+  finish({ status: 'ok', content: '# Late note' });
+
+  equal(await pending, undefined);
+  equal(router.handle(embedRequest()), undefined);
+});
 
 test('media.open requires the active session and passes only the raw destination to the Host', async () => {
   const opened: string[] = [];

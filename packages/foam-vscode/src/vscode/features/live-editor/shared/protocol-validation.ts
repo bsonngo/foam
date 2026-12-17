@@ -1,6 +1,9 @@
 import {
   MAX_IMAGE_BYTES,
   MAX_IMAGE_DESTINATION_LENGTH,
+  MAX_EMBED_CONTENT_BYTES,
+  MAX_EMBED_DESTINATION_LENGTH,
+  MAX_EMBED_SUBSCRIPTIONS,
   MAX_MEDIA_BYTES,
   MAX_MEDIA_DESTINATION_LENGTH,
   PROTOCOL_VERSION,
@@ -14,6 +17,7 @@ import type {
   DocumentStatus,
   HostToWebviewMessage,
   MediaResult,
+  NoteEmbedRpcResult,
   RpcError,
   RpcResponse,
   TextChange,
@@ -28,6 +32,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   }
   const prototype: unknown = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;
+}
+
+function isEmbedSubscription(value: unknown): value is string {
+  return typeof value === 'string' && /^embed-[0-9]{1,15}$/.test(value);
 }
 
 function isId(value: unknown): value is string {
@@ -70,6 +78,54 @@ function isRange(value: unknown): value is TextRange {
 
 function isLfText(value: unknown): value is string {
   return typeof value === 'string' && !value.includes('\r');
+}
+
+function isNoteEmbedResult(value: unknown): value is NoteEmbedRpcResult {
+  if (
+    !isRecord(value) ||
+    !Object.hasOwn(value, 'status') ||
+    !Object.hasOwn(value, 'content') ||
+    (value.status !== 'ok' &&
+      value.status !== 'missing' &&
+      value.status !== 'ambiguous' &&
+      value.status !== 'unsafe' &&
+      value.status !== 'error' &&
+      value.status !== 'truncated' &&
+      value.status !== 'cycle' &&
+      value.status !== 'depth') ||
+    typeof value.content !== 'string' ||
+    value.content.length > MAX_EMBED_CONTENT_BYTES ||
+    new TextEncoder().encode(value.content).byteLength > MAX_EMBED_CONTENT_BYTES
+  ) {
+    return false;
+  }
+
+  const allowedKeys = new Set(['status', 'content', 'displayTitle', 'reason']);
+  if (
+    Reflect.ownKeys(value).some(
+      key => typeof key !== 'string' || !allowedKeys.has(key)
+    )
+  ) {
+    return false;
+  }
+  if (
+    (Object.hasOwn(value, 'displayTitle') &&
+      typeof value.displayTitle !== 'string') ||
+    (Object.hasOwn(value, 'reason') &&
+      value.reason !== 'note' &&
+      value.reason !== 'fragment' &&
+      value.reason !== 'path' &&
+      value.reason !== 'scheme' &&
+      value.reason !== 'read')
+  ) {
+    return false;
+  }
+
+  return (
+    value.status === 'ok' ||
+    value.status === 'truncated' ||
+    value.content.length === 0
+  );
 }
 
 function isChanges(value: unknown): value is TextChange[] {
@@ -212,15 +268,23 @@ export function isWebviewToHostMessage(
     case 'image.resolve':
     case 'media.resolve':
     case 'media.open':
+    case 'embed.resolve':
+    case 'embed.open':
       return (
         isRecord(params) &&
-        Reflect.ownKeys(params).length === 1 &&
+        (Reflect.ownKeys(params).length === 1 ||
+          (value.method === 'embed.resolve' &&
+            Reflect.ownKeys(params).length === 2 &&
+            Object.hasOwn(params, 'subscriptionId') &&
+            isEmbedSubscription(params.subscriptionId))) &&
         Object.hasOwn(params, 'destination') &&
         typeof params.destination === 'string' &&
-        params.destination.length > 0 &&
+        params.destination.trim().length > 0 &&
         params.destination.length <=
           (value.method === 'image.resolve'
             ? MAX_IMAGE_DESTINATION_LENGTH
+            : value.method === 'embed.resolve' || value.method === 'embed.open'
+            ? MAX_EMBED_DESTINATION_LENGTH
             : MAX_MEDIA_DESTINATION_LENGTH)
       );
     case 'media.cancel':
@@ -245,6 +309,17 @@ export function isHostToWebviewMessage(
   if (value.type === 'event') {
     const { payload } = value;
     switch (value.event) {
+      case 'embed.invalidated':
+        return (
+          isRecord(payload) &&
+          Reflect.ownKeys(payload).length === 1 &&
+          Object.hasOwn(payload, 'ids') &&
+          (payload.ids === null ||
+            (Array.isArray(payload.ids) &&
+              payload.ids.length > 0 &&
+              payload.ids.length <= MAX_EMBED_SUBSCRIPTIONS &&
+              payload.ids.every(isEmbedSubscription)))
+        );
       case 'document.changed':
         return isPatch(payload);
       case 'document.status':
@@ -267,7 +342,9 @@ export function isHostToWebviewMessage(
     method !== 'image.resolve' &&
     method !== 'media.resolve' &&
     method !== 'media.cancel' &&
-    method !== 'media.open'
+    method !== 'media.open' &&
+    method !== 'embed.resolve' &&
+    method !== 'embed.open'
   ) {
     return false;
   }
@@ -308,6 +385,17 @@ export function isHostToWebviewMessage(
       isRecord(result) &&
       Reflect.ownKeys(result).length === 1 &&
       result.opened === true
+    );
+  }
+  if (method === 'embed.resolve') {
+    return isNoteEmbedResult(result);
+  }
+  if (method === 'embed.open') {
+    return (
+      isRecord(result) &&
+      Reflect.ownKeys(result).length === 1 &&
+      Object.hasOwn(result, 'opened') &&
+      typeof result.opened === 'boolean'
     );
   }
   return isSnapshot(result);

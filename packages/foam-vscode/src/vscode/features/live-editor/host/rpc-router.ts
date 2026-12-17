@@ -1,6 +1,8 @@
+import type { URI } from '@foam/core';
 import { PROTOCOL_VERSION, RPC_CHANNEL } from '../shared/protocol';
 import type {
   MediaResult,
+  NoteEmbedRpcResult,
   RpcError,
   RpcRequest,
   RpcResponse,
@@ -10,6 +12,7 @@ import { DocumentSyncError } from './document-sync';
 import type { DocumentSyncSession } from './document-sync';
 import { ImageResolveError } from './image-resolver';
 import { MediaResolveError } from './media-errors';
+import type { NoteEmbedResult } from './note-embed-resolver';
 
 function toRpcError(error: unknown): RpcError {
   return error instanceof ImageResolveError
@@ -34,7 +37,10 @@ export function createRpcRouter(
     destination: string,
     signal: AbortSignal
   ) => Promise<MediaResult>,
-  openMedia?: (destination: string, signal: AbortSignal) => Promise<void>
+  openMedia?: (destination: string, signal: AbortSignal) => Promise<void>,
+  resolveEmbed?: (destination: string) => Promise<NoteEmbedResult>,
+  openEmbedTarget?: (uri: URI) => Promise<void>,
+  trackEmbed?: (id: string) => (target?: URI) => void
 ) {
   let disposed = false;
   let ready = false;
@@ -90,6 +96,15 @@ export function createRpcRouter(
             (method === 'media.resolve' ||
               method === 'media.cancel' ||
               method === 'media.open') &&
+            !ready
+          ) {
+            return failure({
+              code: 'INVALID_SESSION',
+              message: 'The editor session is unavailable.',
+            });
+          }
+          if (
+            (method === 'embed.resolve' || method === 'embed.open') &&
             !ready
           ) {
             return failure({
@@ -194,6 +209,49 @@ export function createRpcRouter(
                 activeMedia = undefined;
               }
             }
+            case 'embed.open':
+            case 'embed.resolve': {
+              if (!resolveEmbed) {
+                return failure({
+                  code: 'EMBED_UNAVAILABLE',
+                  message: 'Note embeds are unavailable.',
+                });
+              }
+              const finishTracking =
+                request.method === 'embed.resolve' &&
+                request.params.subscriptionId
+                  ? trackEmbed?.(request.params.subscriptionId)
+                  : undefined;
+              let resolved: NoteEmbedResult | undefined;
+              try {
+                resolved = await resolveEmbed(request.params.destination);
+              } finally {
+                finishTracking?.(resolved?.targetUri);
+              }
+              if (method === 'embed.open') {
+                const target = resolved.targetUri;
+                const opened =
+                  !disposed &&
+                  !!openEmbedTarget &&
+                  !!target &&
+                  (resolved.status === 'ok' || resolved.status === 'truncated');
+                if (opened) {
+                  await openEmbedTarget(target.with({ fragment: '' }));
+                }
+                return { ...response, method, ok: true, result: { opened } };
+              }
+              const result: NoteEmbedRpcResult = {
+                status: resolved.status,
+                content: resolved.content,
+                ...(resolved.displayTitle === undefined
+                  ? {}
+                  : { displayTitle: resolved.displayTitle }),
+                ...(resolved.reason === undefined
+                  ? {}
+                  : { reason: resolved.reason }),
+              };
+              return { ...response, method, ok: true, result };
+            }
           }
         } catch (error) {
           if (
@@ -213,6 +271,15 @@ export function createRpcRouter(
             return failure({
               code: 'HOST_READ_FAILURE',
               message: 'The image could not be read.',
+            });
+          }
+          if (
+            request.method === 'embed.resolve' ||
+            request.method === 'embed.open'
+          ) {
+            return failure({
+              code: 'EMBED_RESOLVE_FAILURE',
+              message: 'The note embed could not be resolved.',
             });
           }
           return failure(toRpcError(error));

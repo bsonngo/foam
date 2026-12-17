@@ -805,3 +805,52 @@ body.vscode-light .foam-code-end {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.foam-note-embed {
+  box-sizing: border-box;
+  padding: 6px 10px;
+  border: 1px solid var(--vscode-editorWidget-border, currentColor);
+  border-radius: 4px;
+  background: var(--vscode-editorWidget-background);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.foam-note-embed header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.foam-note-embed header[hidden] {
+  display: none;
+}
+
+.foam-note-embed header strong {
+  font-size: 0.85em;
+}
+
+.foam-note-embed header button {
+  margin-inline-start: auto;
+}
+
+.foam-note-embed-status {
+  color: var(--vscode-descriptionForeground);
+  text-align: center;
+}
+
+.foam-note-embed-task {
+  list-style: none;
+}
+
+.foam-note-embed-content > :first-child {
+  margin-top: 0;
+}
+
+.foam-note-embed-content > :last-child {
+  margin-bottom: 0;
+}
+
+.foam-note-embed-content pre {
+  white-space: pre-wrap;
+}

@@ -5,8 +5,17 @@ import { createRpcRouter } from './rpc-router';
 import { getWebviewHtml } from './webview-html';
 import { resolveImageResource } from './image-resolver';
 import { resolveMediaResource } from './media-resolver';
+import type { NoteEmbedResult } from './note-embed-resolver';
+import { fromVsCodeUri, toVsCodeUri } from '../../../utils/vsc-utils';
+import type { URI } from '@foam/core';
+import { createEmbedInvalidation } from './embed-invalidation';
 
 let nextId = 0;
+
+type ResolveEmbed = (
+  document: vscode.TextDocument,
+  destination: string
+) => Promise<NoteEmbedResult>;
 
 function trackDocument(document: vscode.TextDocument) {
   const sync = createDocumentSync(
@@ -52,7 +61,13 @@ export class LivePreviewEditorProvider
     ReturnType<typeof trackDocument>
   >();
 
-  constructor(private readonly extensionUri: vscode.Uri) {}
+  constructor(
+    private readonly extensionUri: vscode.Uri,
+    private readonly resolveEmbed?: ResolveEmbed,
+    private readonly watchEmbedIndex?: (
+      onChange: (uri?: URI) => void
+    ) => vscode.Disposable
+  ) {}
 
   resolveCustomTextEditor(
     document: vscode.TextDocument,
@@ -68,6 +83,38 @@ export class LivePreviewEditorProvider
     };
 
     const sessionId = `session-${++nextId}`;
+    const invalidation = createEmbedInvalidation(ids => {
+      if (router.ready) {
+        void webview.postMessage({
+          type: 'event',
+          channel: RPC_CHANNEL,
+          protocol: PROTOCOL_VERSION,
+          sessionId,
+          event: 'embed.invalidated',
+          payload: { ids },
+        });
+      }
+    });
+    const embedListeners = this.resolveEmbed
+      ? [
+          vscode.workspace.onDidChangeTextDocument(
+            ({ document, contentChanges }) => {
+              if (contentChanges.length)
+                invalidation.changed(fromVsCodeUri(document.uri));
+            }
+          ),
+          vscode.workspace.onDidSaveTextDocument(document =>
+            invalidation.changed(fromVsCodeUri(document.uri))
+          ),
+          vscode.workspace.onDidCloseTextDocument(document =>
+            invalidation.changed(fromVsCodeUri(document.uri))
+          ),
+          this.watchEmbedIndex?.(uri => {
+            if (uri) invalidation.changed(uri);
+            else invalidation.membershipChanged();
+          }),
+        ]
+      : [];
     const html = getWebviewHtml(webview, this.extensionUri, sessionId);
     const tracked = this.documents.get(document) ?? trackDocument(document);
     this.documents.set(document, tracked);
@@ -137,7 +184,14 @@ export class LivePreviewEditorProvider
         panel.webview.html = `<!DOCTYPE html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; media-src blob:; style-src 'nonce-${nonce}';"><meta name="viewport" content="width=device-width, initial-scale=1"><style nonce="${nonce}">video,audio{max-width:100%;width:${
           tag === 'video' ? '100%' : '480px'
         }}</style></head><body><${tag} controls preload="metadata" aria-label="Media"></${tag}><script nonce="${nonce}">const media=document.querySelector('${tag}');let url;window.addEventListener('message',event=>{const data=event.data;if(data&&data.mime&&data.bytes instanceof ArrayBuffer){url=URL.createObjectURL(new Blob([data.bytes],{type:data.mime}));media.src=url;}});window.addEventListener('pagehide',()=>{media.pause();media.removeAttribute('src');if(url)URL.revokeObjectURL(url)});acquireVsCodeApi().postMessage('ready');</script></body></html>`;
-      }
+      },
+      this.resolveEmbed
+        ? destination => this.resolveEmbed!(document, destination)
+        : undefined,
+      async uri => {
+        await vscode.window.showTextDocument(toVsCodeUri(uri));
+      },
+      invalidation.track
     );
     if (tracked.sessions++ === 0) {
       tracked.listeners.push(
@@ -163,6 +217,8 @@ export class LivePreviewEditorProvider
     });
     const panelDisposal = webviewPanel.onDidDispose(() => {
       router.dispose();
+      invalidation.dispose();
+      for (const listener of embedListeners) listener?.dispose();
       messages.dispose();
       panelDisposal.dispose();
       if (--tracked.sessions === 0) {

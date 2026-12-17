@@ -185,11 +185,16 @@ if (!sessionId) {
   const controls = new AbortController();
   const listen = { signal: controls.signal };
   let disposed = false;
+  const embedSubscriptions = new Map<string, () => void>();
   const rpc = createRpcClient(sessionId, vscode, event => {
     if (event.event === 'document.changed') {
       sync.receivePatch(event.payload);
-    } else {
+    } else if (event.event === 'document.status') {
       sync.receiveStatus(event.payload.revision, event.payload.status);
+    } else {
+      for (const id of event.payload.ids ?? embedSubscriptions.keys()) {
+        embedSubscriptions.get(id)?.();
+      }
     }
   });
   const images = createImageResourceClient(rpc);
@@ -202,7 +207,19 @@ if (!sessionId) {
     images,
     media,
     destination => rpc.request('media.open', { destination }).then(() => {}),
-    defaultMermaidRenderer
+    defaultMermaidRenderer,
+    (destination, subscriptionId) =>
+      rpc.request('embed.resolve', { destination, subscriptionId }),
+    async destination => {
+      const { opened } = await rpc.request('embed.open', { destination });
+      if (!opened) throw new Error('Could not open note.');
+    },
+    (id, refresh) => {
+      embedSubscriptions.set(id, refresh);
+      return () => {
+        embedSubscriptions.delete(id);
+      };
+    }
   );
   container.prepend(createEditorMenu(editor, controls.signal));
 

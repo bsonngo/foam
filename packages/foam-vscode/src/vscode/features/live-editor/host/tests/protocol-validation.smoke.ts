@@ -137,6 +137,99 @@ test('accepts requests for every method and an empty change list', () => {
   }
 });
 
+test('embed.resolve accepts only a bounded destination', () => {
+  const embed = {
+    ...ready,
+    method: 'embed.resolve',
+    params: { destination: '![[note]]' },
+  };
+  equal(isWebviewToHostMessage(embed), true);
+  for (const params of [
+    { destination: '' },
+    { destination: 'x'.repeat(2049) },
+    { destination: 42 },
+    { destination: '![[note]]', sourceUri: 'file:///private/note.md' },
+    { destination: '![[note]]', workspaceRoot: 'file:///private' },
+  ]) {
+    equal(isWebviewToHostMessage({ ...embed, params }), false);
+  }
+});
+
+test('embed.open accepts a destination and rejects a client target URI', () => {
+  const request = {
+    ...ready,
+    method: 'embed.open',
+    params: { destination: '![[note]]' },
+  };
+  equal(isWebviewToHostMessage(request), true);
+  equal(
+    isWebviewToHostMessage({
+      ...request,
+      params: { ...request.params, targetUri: 'file:///private/note.md' },
+    }),
+    false
+  );
+});
+
+test('embed invalidation accepts only opaque subscription IDs and an optional full refresh', () => {
+  const request = {
+    ...ready,
+    method: 'embed.resolve',
+    params: { destination: '![[note]]', subscriptionId: 'embed-1' },
+  };
+  equal(isWebviewToHostMessage(request), true);
+  equal(isWebviewToHostMessage({ ...request, method: 'embed.open' }), false);
+  equal(
+    isWebviewToHostMessage({
+      ...request,
+      params: { ...request.params, subscriptionId: 'C:/private/note.md' },
+    }),
+    false
+  );
+  const event = { ...envelope, type: 'event', event: 'embed.invalidated' };
+  for (const ids of [['embed-1', 'embed-2'], null]) {
+    equal(isHostToWebviewMessage({ ...event, payload: { ids } }), true);
+  }
+  for (const payload of [
+    { ids: [] },
+    { ids: ['file:///private/note.md'] },
+    { ids: Array(513).fill('embed-1') },
+    { ids: ['embed-1'], targetUri: 'file:///private/note.md' },
+  ]) {
+    equal(isHostToWebviewMessage({ ...event, payload }), false);
+  }
+});
+
+test('embed.resolve responses contain bounded Markdown and safe status fields', () => {
+  const response = {
+    ...readyResponse,
+    method: 'embed.resolve',
+    result: {
+      status: 'ok',
+      content: '# Note\nBody',
+      displayTitle: 'Note',
+    },
+  };
+  equal(isHostToWebviewMessage(response), true);
+  equal(
+    isHostToWebviewMessage({
+      ...response,
+      result: { status: 'error', content: '', reason: 'read' },
+    }),
+    true
+  );
+  for (const result of [
+    { status: 'unknown', content: '' },
+    { status: 'missing', content: 'C:/private/note.md' },
+    { status: 'ok', content: '# Note', targetUri: 'file:///private/note.md' },
+    { status: 'ok', content: '# Note', html: '<script>bad()</script>' },
+    { status: 'ok', content: 'x'.repeat(256 * 1024 + 1) },
+    { status: 'error', content: '', reason: 'C:/private/note.md' },
+  ]) {
+    equal(isHostToWebviewMessage({ ...response, result }), false);
+  }
+});
+
 test('media.open permits only a destination and a narrow success result', () => {
   equal(isWebviewToHostMessage(openMedia), true);
   equal(

@@ -36,6 +36,11 @@ import { blockMath } from './rendering/math-blocks';
 import { mermaidSourceState } from './rendering/mermaid';
 import type { MermaidRenderer } from './rendering/mermaid';
 import { blockMermaid, createBlockMermaid } from './rendering/mermaid-blocks';
+import { createNoteEmbeds, noteEmbedSyntax } from './rendering/note-embed';
+import type {
+  NoteEmbedLoader,
+  NoteEmbedSubscription,
+} from './rendering/note-embed';
 
 const editorTheme = EditorView.theme({
   '&': {
@@ -252,7 +257,7 @@ const webviewDragSelection = ViewPlugin.define(view => {
 export const previewMode = [
   markdown({
     ...markdownConfig,
-    extensions: [wikilinkSyntax, mediaEmbedSyntax, mathSyntax],
+    extensions: [wikilinkSyntax, mediaEmbedSyntax, mathSyntax, noteEmbedSyntax],
   }),
   imageSyntax,
   imageSyntaxInteraction,
@@ -329,15 +334,23 @@ export function createEditor(
   images?: ImageLoader,
   media?: MediaLoader,
   openMedia?: (destination: string) => Promise<void>,
-  mermaidRenderer?: MermaidRenderer
+  mermaidRenderer?: MermaidRenderer,
+  resolveEmbed?: NoteEmbedLoader,
+  openEmbed?: (destination: string) => Promise<void>,
+  subscribeEmbed?: NoteEmbedSubscription
 ) {
   const editing = new Compartment();
   const preview = new Compartment();
   const numbers = new Compartment();
   const editorHistory = createEditorHistory();
-  const liveMode = images
-    ? previewModeWithImages(images, media, openMedia, mermaidRenderer)
-    : previewMode;
+  const liveMode = [
+    ...(images
+      ? previewModeWithImages(images, media, openMedia, mermaidRenderer)
+      : previewMode),
+    ...(resolveEmbed
+      ? [createNoteEmbeds(resolveEmbed, openEmbed, subscribeEmbed)]
+      : []),
+  ];
   const editability = (editable: boolean) => [
     EditorState.readOnly.of(!editable),
     EditorView.editable.of(editable),
