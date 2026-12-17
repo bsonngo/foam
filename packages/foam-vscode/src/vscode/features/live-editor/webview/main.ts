@@ -2,6 +2,7 @@ import { createWebviewSync, remoteTransaction } from './document-sync';
 import type { Draft } from './document-sync';
 import { createEditor } from './editor';
 import { createRpcClient } from './rpc-client';
+import { createImageResourceClient } from './image-resources';
 
 declare function acquireVsCodeApi(): {
   postMessage(message: unknown): void;
@@ -182,11 +183,20 @@ if (!sessionId) {
   const controls = new AbortController();
   const listen = { signal: controls.signal };
   let disposed = false;
+  const rpc = createRpcClient(sessionId, vscode, event => {
+    if (event.event === 'document.changed') {
+      sync.receivePatch(event.payload);
+    } else {
+      sync.receiveStatus(event.payload.revision, event.payload.status);
+    }
+  });
+  const images = createImageResourceClient(rpc);
   const editor = createEditor(
     container,
     '',
     (changes, doc) => sync.localChange(changes, doc),
-    () => sync.save()
+    () => sync.save(),
+    images
   );
   container.prepend(createEditorMenu(editor, controls.signal));
 
@@ -283,13 +293,6 @@ if (!sessionId) {
     },
     listen
   );
-  const rpc = createRpcClient(sessionId, vscode, event => {
-    if (event.event === 'document.changed') {
-      sync.receivePatch(event.payload);
-    } else {
-      sync.receiveStatus(event.payload.revision, event.payload.status);
-    }
-  });
   const sync = createWebviewSync({
     sessionId,
     createRequestId: () => crypto.randomUUID(),
@@ -341,6 +344,7 @@ if (!sessionId) {
       disposed = true;
       controls.abort();
       sync.dispose();
+      images.dispose();
       rpc.dispose();
       editor.view.destroy();
     },

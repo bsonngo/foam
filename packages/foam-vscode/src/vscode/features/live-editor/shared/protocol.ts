@@ -1,5 +1,11 @@
 export const PROTOCOL_VERSION = 1;
 export const RPC_CHANNEL = 'foam.live-editor';
+/** A conservative per-image transport budget: base64 stays below ~1.4 MiB.
+ * The existing 10 MiB content-cache limit is for text, and webview.postMessage
+ * has no guaranteed payload limit in the installed VS Code API declaration.
+ */
+export const MAX_IMAGE_BYTES = 1024 * 1024;
+export const MAX_IMAGE_DESTINATION_LENGTH = 2048;
 
 /** Zero-based line and character, with character measured in UTF-16 code units. */
 export interface TextPosition {
@@ -75,6 +81,13 @@ interface RpcMethodMap {
   'document.save': {
     params: { base: DocumentRevision };
     result: { revision: DocumentRevision; status: DocumentStatus };
+  };
+  'image.resolve': {
+    params: { destination: string };
+    result: {
+      mime: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
+      base64: string;
+    };
   };
 }
 

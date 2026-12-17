@@ -3,9 +3,12 @@ import type { RpcError, RpcRequest, RpcResponse } from '../shared/protocol';
 import { isWebviewToHostMessage } from '../shared/protocol-validation';
 import { DocumentSyncError } from './document-sync';
 import type { DocumentSyncSession } from './document-sync';
+import { ImageResolveError } from './image-resolver';
 
 function toRpcError(error: unknown): RpcError {
-  return error instanceof DocumentSyncError
+  return error instanceof ImageResolveError
+    ? { code: error.code, message: error.message }
+    : error instanceof DocumentSyncError
     ? { code: error.code, message: error.message }
     : {
         code: 'sync-error',
@@ -15,7 +18,12 @@ function toRpcError(error: unknown): RpcError {
 
 export function createRpcRouter(
   sessionId: string,
-  document: DocumentSyncSession
+  document: DocumentSyncSession,
+  resolveImage?: (
+    destination: string
+  ) => Promise<
+    Extract<RpcResponse, { method: 'image.resolve'; ok: true }>['result']
+  >
 ) {
   let disposed = false;
   let ready = false;
@@ -60,6 +68,12 @@ export function createRpcRouter(
               message: 'The editor session has not completed its handshake.',
             });
           }
+          if (method === 'image.resolve' && !ready) {
+            return failure({
+              code: 'INVALID_SESSION',
+              message: 'The editor session is unavailable.',
+            });
+          }
           switch (method) {
             case 'document.apply':
               return {
@@ -87,8 +101,30 @@ export function createRpcRouter(
               ready = true;
               return { ...response, method, ok: true, result };
             }
+            case 'image.resolve':
+              if (!resolveImage) {
+                return failure({
+                  code: 'HOST_READ_FAILURE',
+                  message: 'The image could not be read.',
+                });
+              }
+              return {
+                ...response,
+                method,
+                ok: true,
+                result: await resolveImage(request.params.destination),
+              };
           }
         } catch (error) {
+          if (
+            request.method === 'image.resolve' &&
+            !(error instanceof ImageResolveError)
+          ) {
+            return failure({
+              code: 'HOST_READ_FAILURE',
+              message: 'The image could not be read.',
+            });
+          }
           return failure(toRpcError(error));
         }
       }

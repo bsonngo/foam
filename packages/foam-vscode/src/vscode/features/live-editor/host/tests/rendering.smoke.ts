@@ -1,4 +1,4 @@
-import { deepEqual, equal, ok, strictEqual } from 'node:assert/strict';
+import { deepEqual, equal, ok } from 'node:assert/strict';
 import { test } from 'node:test';
 import { redo, undo } from '@codemirror/commands';
 import { syntaxTree } from '@codemirror/language';
@@ -26,16 +26,6 @@ import {
   selectionIntersects,
 } from '../../webview/rendering/decorations';
 import { readHeading } from '../../webview/rendering/headings';
-import {
-  BLOCK_PROBE_MARKER,
-  blockProbe,
-  INLINE_PROBE_MARKER,
-  inlineProbeDecorations,
-} from '../../webview/rendering/prototype-decorations';
-import {
-  BlockProbeWidget,
-  InlineProbeWidget,
-} from '../../webview/rendering/prototype-widgets';
 
 function markdownState(doc: string) {
   return EditorState.create({
@@ -1074,124 +1064,4 @@ test('keeps multiselection and undo history across preview and source reconfigur
   equal(state.doc.toString(), doc);
   ok(redo(commands));
   equal(state.doc.toString(), `${doc}!`);
-});
-
-function probePositions(state: EditorState) {
-  const positions: number[] = [];
-  const cursor = state.field(blockProbe).iter();
-  for (; cursor.value; cursor.next()) {
-    equal(cursor.value.spec.block, true);
-    positions.push(cursor.from);
-  }
-  return positions;
-}
-
-test('places inline probes adjacent to visible fixture markers without replacing source', () => {
-  const doc = `before ${INLINE_PROBE_MARKER} middle ${INLINE_PROBE_MARKER} after`;
-  const state = markdownState(doc);
-  const decorations = inlineProbeDecorations(state.doc, [
-    { from: 0, to: doc.length },
-  ]);
-  const positions: number[] = [];
-  for (const cursor = decorations.iter(); cursor.value; cursor.next()) {
-    equal(cursor.from, cursor.to);
-    ok(cursor.value.spec.widget instanceof InlineProbeWidget);
-    positions.push(cursor.from);
-  }
-  deepEqual(positions, [
-    doc.indexOf(INLINE_PROBE_MARKER) + INLINE_PROBE_MARKER.length,
-    doc.lastIndexOf(INLINE_PROBE_MARKER) + INLINE_PROBE_MARKER.length,
-  ]);
-  equal(state.doc.toString(), doc);
-  equal(inlineProbeDecorations(state.doc, [{ from: 0, to: 5 }]).size, 0);
-});
-
-test('finds inline probes in separate visible ranges on the same line', () => {
-  const doc = `${INLINE_PROBE_MARKER} middle ${INLINE_PROBE_MARKER}`;
-  const state = markdownState(doc);
-  const positions = [INLINE_PROBE_MARKER.length, doc.length];
-  const decorations = inlineProbeDecorations(state.doc, [
-    { from: 0, to: positions[0] },
-    { from: positions[1] - 1, to: positions[1] },
-  ]);
-  const actual: number[] = [];
-  for (const cursor = decorations.iter(); cursor.value; cursor.next()) {
-    actual.push(cursor.from);
-  }
-  deepEqual(actual, positions);
-});
-
-test('places block probes before standalone marker lines and keeps source intact', () => {
-  const doc = `Before\n${BLOCK_PROBE_MARKER}\nAfter ${BLOCK_PROBE_MARKER}`;
-  const state = markdownState(doc);
-  deepEqual(probePositions(state), [state.doc.line(2).from]);
-  equal(state.doc.toString(), doc);
-});
-
-test('keeps the exact block DecorationSet on selection-only transactions', () => {
-  const state = markdownState(`before\n${BLOCK_PROBE_MARKER}\nafter`);
-  const decorations = state.field(blockProbe);
-  const selected = state.update({ selection: { anchor: 1, head: 4 } });
-  strictEqual(selected.state.field(blockProbe), decorations);
-  const selectedAgain = selected.state.update({ selection: { anchor: 2 } });
-  strictEqual(selectedAgain.state.field(blockProbe), decorations);
-});
-
-test('maps block probes through edits and rescans only changed lines', () => {
-  let state = markdownState(`Before\n${BLOCK_PROBE_MARKER}\nAfter`);
-  state = state.update({ changes: { from: 0, insert: 'Prefix\n' } }).state;
-  deepEqual(probePositions(state), [state.doc.line(3).from]);
-  const marker = state.doc.line(3);
-  state = state.update({
-    changes: { from: marker.from, to: marker.to, insert: 'ordinary text' },
-  }).state;
-  deepEqual(probePositions(state), []);
-  state = state.update({
-    changes: {
-      from: marker.from,
-      to: marker.from + 'ordinary text'.length,
-      insert: BLOCK_PROBE_MARKER,
-    },
-  }).state;
-  deepEqual(probePositions(state), [state.doc.line(3).from]);
-});
-
-test('removes prototype state in Source and restores it in Live without changing history', () => {
-  const mode = new Compartment();
-  const doc = `${INLINE_PROBE_MARKER}\n${BLOCK_PROBE_MARKER}`;
-  let state = EditorState.create({
-    doc,
-    extensions: [mode.of(previewMode), createEditorHistory().extension],
-  });
-  ok(state.field(blockProbe, false));
-  state = state.update({
-    changes: { from: 0, insert: 'x' },
-    selection: { anchor: 1 },
-  }).state;
-  const selection = state.selection;
-  state = state.update({ effects: mode.reconfigure(sourceMode) }).state;
-  equal(state.field(blockProbe, false), undefined);
-  equal(state.doc.toString(), `x${doc}`);
-  ok(state.selection.eq(selection));
-  state = state.update({ effects: mode.reconfigure(previewMode) }).state;
-  deepEqual(probePositions(state), [state.doc.line(2).from]);
-  ok(state.selection.eq(selection));
-  const commands = {
-    get state() {
-      return state;
-    },
-    dispatch(spec: TransactionSpec) {
-      state = state.update(spec).state;
-    },
-  };
-  ok(undo(commands));
-  equal(state.doc.toString(), doc);
-  ok(redo(commands));
-  equal(state.doc.toString(), `x${doc}`);
-});
-
-test('equivalent probe widgets can reuse DOM', () => {
-  ok(new InlineProbeWidget().eq(new InlineProbeWidget()));
-  ok(new BlockProbeWidget().eq(new BlockProbeWidget()));
-  equal(new BlockProbeWidget().estimatedHeight, 40);
 });

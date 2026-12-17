@@ -21,10 +21,12 @@ import {
 import type { EditorViewConfig } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
 import { createEditorHistory, isLocalChange } from './document-sync';
-import { livePreview } from './rendering';
+import { createLivePreview, livePreview } from './rendering';
+import { blockImages } from './rendering/block-images';
+import { imageSyntax, imageSyntaxInteraction } from './rendering/image-syntax';
+import type { ImageLoader } from './rendering/image-widget';
 import { codeLanguage } from './rendering/languages';
 import { wikilinkSyntax } from './rendering/links';
-import { blockProbe, inlineProbe } from './rendering/prototype-decorations';
 
 const editorTheme = EditorView.theme({
   '&': {
@@ -238,49 +240,12 @@ const webviewDragSelection = ViewPlugin.define(view => {
   };
 });
 
-const previewFoldGutter = foldGutter({
-  markerDOM(open) {
-    const { document } = globalThis as typeof globalThis & {
-      document: EditorView['dom']['ownerDocument'];
-    };
-    const marker = document.createElement('span');
-    marker.className = 'foam-fold-chevron';
-    marker.title = open ? 'Fold line' : 'Unfold line';
-
-    const namespace = 'http://www.w3.org/2000/svg';
-    const svg = document.createElementNS(namespace, 'svg');
-    svg.setAttribute('width', '16');
-    svg.setAttribute('height', '16');
-    svg.setAttribute('viewBox', '0 0 16 16');
-    svg.setAttribute('aria-hidden', 'true');
-    const path = document.createElementNS(namespace, 'path');
-    path.setAttribute('d', open ? 'M4 6l4 4 4-4' : 'M6 4l4 4-4 4');
-    path.setAttribute('fill', 'none');
-    path.setAttribute('stroke', 'currentColor');
-    path.setAttribute('stroke-width', '1.5');
-    path.setAttribute('stroke-linecap', 'round');
-    path.setAttribute('stroke-linejoin', 'round');
-    svg.append(path);
-    marker.append(svg);
-    return marker;
-  },
-});
-
 export const previewMode = [
   markdown({ ...markdownConfig, extensions: wikilinkSyntax }),
-  previewFoldGutter,
+  imageSyntax,
+  imageSyntaxInteraction,
   livePreview,
-  blockProbe,
-  inlineProbe,
   EditorView.editorAttributes.of({ class: 'foam-live-preview' }),
-  EditorView.domEventObservers({
-    keydown(_event, view) {
-      view.dom.dataset.foamInput = 'keyboard';
-    },
-    pointerdown(_event, view) {
-      delete view.dom.dataset.foamInput;
-    },
-  }),
 ];
 
 export const sourceMode = [
@@ -289,6 +254,15 @@ export const sourceMode = [
   highlightActiveLine(),
   highlightActiveLineGutter(),
 ];
+
+function previewModeWithImages(images: ImageLoader) {
+  return [
+    ...previewMode.map(extension =>
+      extension === livePreview ? createLivePreview(images) : extension
+    ),
+    blockImages(images),
+  ];
+}
 
 export function editorKeymap(onSave: () => Promise<void>) {
   // VS Code forwards keydown events that reach the webview window.
@@ -324,12 +298,14 @@ export function createEditor(
   parent: NonNullable<EditorViewConfig['parent']>,
   doc: string,
   onLocalChange: (changes: ChangeSet, doc: Text) => void,
-  onSave: () => Promise<void>
+  onSave: () => Promise<void>,
+  images?: ImageLoader
 ) {
   const editing = new Compartment();
   const preview = new Compartment();
   const numbers = new Compartment();
   const editorHistory = createEditorHistory();
+  const liveMode = images ? previewModeWithImages(images) : previewMode;
   const editability = (editable: boolean) => [
     EditorState.readOnly.of(!editable),
     EditorView.editable.of(editable),
@@ -339,7 +315,7 @@ export function createEditor(
     extensions: [
       editing.of(editability(false)),
       EditorState.allowMultipleSelections.of(true),
-      preview.of(previewMode),
+      preview.of(liveMode),
       numbers.of([]),
       editorHistory.extension,
       editorKeymap(onSave),
@@ -363,7 +339,7 @@ export function createEditor(
     setLivePreview(enabled: boolean, showLineNumbers: boolean): void {
       view.dispatch({
         effects: [
-          preview.reconfigure(enabled ? previewMode : sourceMode),
+          preview.reconfigure(enabled ? liveMode : sourceMode),
           numbers.reconfigure(showLineNumbers ? lineNumbers() : []),
           view.scrollSnapshot(),
         ],

@@ -1,4 +1,9 @@
-import { PROTOCOL_VERSION, RPC_CHANNEL } from './protocol';
+import {
+  MAX_IMAGE_BYTES,
+  MAX_IMAGE_DESTINATION_LENGTH,
+  PROTOCOL_VERSION,
+  RPC_CHANNEL,
+} from './protocol';
 import type {
   ChangeOrigin,
   DocumentPatch,
@@ -7,6 +12,7 @@ import type {
   DocumentStatus,
   HostToWebviewMessage,
   RpcError,
+  RpcResponse,
   TextChange,
   TextPosition,
   TextRange,
@@ -147,6 +153,36 @@ function isRpcError(value: unknown): value is RpcError {
   );
 }
 
+export function isImageResult(
+  value: unknown
+): value is Extract<
+  RpcResponse,
+  { method: 'image.resolve'; ok: true }
+>['result'] {
+  if (
+    !isRecord(value) ||
+    (value.mime !== 'image/png' &&
+      value.mime !== 'image/jpeg' &&
+      value.mime !== 'image/gif' &&
+      value.mime !== 'image/webp') ||
+    typeof value.base64 !== 'string' ||
+    value.base64.length === 0 ||
+    value.base64.length > Math.ceil(MAX_IMAGE_BYTES / 3) * 4
+  ) {
+    return false;
+  }
+  const base64 = value.base64;
+  if (
+    !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(
+      base64
+    )
+  ) {
+    return false;
+  }
+  const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
+  return (base64.length / 4) * 3 - padding <= MAX_IMAGE_BYTES;
+}
+
 export function isWebviewToHostMessage(
   value: unknown
 ): value is WebviewToHostMessage {
@@ -169,6 +205,15 @@ export function isWebviewToHostMessage(
         Reflect.ownKeys(params).length === 1 &&
         Object.hasOwn(params, 'base') &&
         isRevision(params.base)
+      );
+    case 'image.resolve':
+      return (
+        isRecord(params) &&
+        Reflect.ownKeys(params).length === 1 &&
+        Object.hasOwn(params, 'destination') &&
+        typeof params.destination === 'string' &&
+        params.destination.length > 0 &&
+        params.destination.length <= MAX_IMAGE_DESTINATION_LENGTH
       );
     default:
       return false;
@@ -203,7 +248,8 @@ export function isHostToWebviewMessage(
     method !== 'session.ready' &&
     method !== 'document.snapshot' &&
     method !== 'document.apply' &&
-    method !== 'document.save'
+    method !== 'document.save' &&
+    method !== 'image.resolve'
   ) {
     return false;
   }
@@ -224,6 +270,9 @@ export function isHostToWebviewMessage(
   }
   if (method === 'document.save') {
     return isRevisionStatus(result);
+  }
+  if (method === 'image.resolve') {
+    return isImageResult(result);
   }
   return isSnapshot(result);
 }

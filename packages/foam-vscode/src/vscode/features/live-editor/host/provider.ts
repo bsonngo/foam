@@ -3,6 +3,7 @@ import { PROTOCOL_VERSION, RPC_CHANNEL } from '../shared/protocol';
 import { createDocumentSync } from './document-sync';
 import { createRpcRouter } from './rpc-router';
 import { getWebviewHtml } from './webview-html';
+import { resolveImageResource } from './image-resolver';
 
 let nextId = 0;
 
@@ -80,7 +81,13 @@ export class LivePreviewEditorProvider
         });
       }
     });
-    const router = createRpcRouter(sessionId, session);
+    const router = createRpcRouter(sessionId, session, destination =>
+      resolveImageResource(
+        document.uri,
+        vscode.workspace.getWorkspaceFolder(document.uri),
+        destination
+      )
+    );
     if (tracked.sessions++ === 0) {
       tracked.listeners.push(
         vscode.workspace.onDidChangeTextDocument(event => {

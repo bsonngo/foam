@@ -6,6 +6,8 @@ import { decorateBlock } from './blocks';
 import { readTaskCheckbox, selectsTaskMarker } from './checkboxes';
 import { readHeading } from './headings';
 import { decorateInline } from './inline';
+import { isStandaloneImage, readInlineImage } from './images';
+import { isImageSyntaxShown } from './image-syntax';
 import { decorateLink } from './links';
 
 export interface Span {
@@ -43,7 +45,14 @@ export function selectionIntersects(state: EditorState, { from, to }: Span) {
 export function previewDecorations(
   state: EditorState,
   visibleRanges: readonly Span[],
-  Checkbox?: new (checked: boolean, disabled: boolean) => WidgetType
+  Checkbox?: new (checked: boolean, disabled: boolean) => WidgetType,
+  Image?: new (
+    destination: string,
+    alt: string,
+    from?: number,
+    to?: number,
+    syntaxShown?: boolean
+  ) => WidgetType
 ): DecorationSet {
   const rangesByStart = new Map<number, Range<Decoration>[]>();
   const add = (range: Range<Decoration>) => {
@@ -103,6 +112,27 @@ export function previewDecorations(
           return false;
         }
         const node = ref.node;
+        if (node.name === 'Image') {
+          const image = Image && readInlineImage(state, node);
+          if (image && !isStandaloneImage(state, image)) {
+            const shown = isImageSyntaxShown(state, image.from, image.to);
+            const widget = new Image(
+              image.destination,
+              image.alt,
+              image.from,
+              image.to,
+              shown
+            );
+            if (shown) {
+              decorations.add(
+                Decoration.widget({ widget, side: 1 }).range(image.to)
+              );
+            } else {
+              decorations.hide(image, widget);
+            }
+          }
+          return false;
+        }
         if (decorateLink(node, decorations) === false) {
           return false;
         }

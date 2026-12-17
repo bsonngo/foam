@@ -1,6 +1,11 @@
 import { equal } from 'node:assert/strict';
 import { test } from 'node:test';
-import { PROTOCOL_VERSION, RPC_CHANNEL } from '../../shared/protocol';
+import {
+  MAX_IMAGE_BYTES,
+  MAX_IMAGE_DESTINATION_LENGTH,
+  PROTOCOL_VERSION,
+  RPC_CHANNEL,
+} from '../../shared/protocol';
 import type {
   DocumentSnapshot,
   HostToWebviewMessage,
@@ -58,6 +63,11 @@ const save = {
   method: 'document.save',
   params: { base },
 } satisfies WebviewToHostMessage;
+const image = {
+  ...ready,
+  method: 'image.resolve',
+  params: { destination: 'cat.png' },
+} satisfies WebviewToHostMessage;
 
 const readyResponse = {
   ...envelope,
@@ -110,10 +120,58 @@ test('accepts requests for every method and an empty change list', () => {
     readSnapshot,
     apply,
     save,
+    image,
     { ...apply, params: { base, changes: [] } },
   ]) {
     equal(isWebviewToHostMessage(message), true);
   }
+});
+
+test('bounds image request and response payloads', () => {
+  equal(
+    isWebviewToHostMessage({
+      ...image,
+      params: { destination: 'x'.repeat(MAX_IMAGE_DESTINATION_LENGTH) },
+    }),
+    true
+  );
+  for (const destination of [
+    '',
+    'x'.repeat(MAX_IMAGE_DESTINATION_LENGTH + 1),
+    42,
+  ]) {
+    equal(isWebviewToHostMessage({ ...image, params: { destination } }), false);
+  }
+  equal(
+    isWebviewToHostMessage({
+      ...image,
+      params: { destination: 'cat.png', documentUri: 'file:///secret' },
+    }),
+    false
+  );
+  const response = {
+    ...readyResponse,
+    method: 'image.resolve',
+    result: { mime: 'image/png', base64: 'iVBORw0KGgo=' },
+  };
+  equal(isHostToWebviewMessage(response), true);
+  equal(
+    isHostToWebviewMessage({
+      ...response,
+      result: { ...response.result, mime: 'image/svg+xml' },
+    }),
+    false
+  );
+  equal(
+    isHostToWebviewMessage({
+      ...response,
+      result: {
+        ...response.result,
+        base64: 'x'.repeat(Math.ceil(MAX_IMAGE_BYTES / 3) * 4 + 4),
+      },
+    }),
+    false
+  );
 });
 
 test('accepts success responses for every method and an RPC error', () => {

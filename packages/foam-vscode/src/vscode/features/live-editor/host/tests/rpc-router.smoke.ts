@@ -44,6 +44,12 @@ const save = {
   method: 'document.save',
   params: { base: snapshot.revision },
 } satisfies RpcRequest;
+const image = {
+  ...ready,
+  id: 'image-1',
+  method: 'image.resolve',
+  params: { destination: 'cat.png' },
+} satisfies RpcRequest;
 
 function createRouter(
   getSnapshot: DocumentSyncSession['getSnapshot'],
@@ -194,13 +200,15 @@ test('accepts a repeated handshake and returns a fresh snapshot', async () => {
     revision: { ...snapshot.revision, version },
   }));
 
-  equal((await router.handle(ready))?.result?.revision.version, 1);
+  deepEqual((await router.handle(ready))?.result, {
+    ...snapshot,
+    revision: { ...snapshot.revision, version: 1 },
+  });
   version = 2;
-  equal(
-    (await router.handle({ ...ready, id: 'ready-2' }))?.result?.revision
-      .version,
-    2
-  );
+  deepEqual((await router.handle({ ...ready, id: 'ready-2' }))?.result, {
+    ...snapshot,
+    revision: { ...snapshot.revision, version: 2 },
+  });
 });
 
 test('ignores requests after disposal', () => {
@@ -237,4 +245,78 @@ test('disposes the document session and drops a pending response', async () => {
   finish({ revision: snapshot.revision, changed: false });
   equal(await response, undefined);
   equal(disposed, true);
+});
+
+test('resolves an image only for a ready active session', async () => {
+  const requested: string[] = [];
+  const router = createRpcRouter(
+    envelope.sessionId,
+    {
+      getSnapshot: () => snapshot,
+      reload: async () => snapshot,
+      apply: () => fail('Unexpected edit'),
+      save: () => fail('Unexpected save'),
+      dispose: () => {},
+    },
+    async destination => {
+      requested.push(destination);
+      return { mime: 'image/png', base64: 'iVBORw0KGgo=' };
+    }
+  );
+  equal((await router.handle(image))?.error?.code, 'INVALID_SESSION');
+  await router.handle(ready);
+  deepEqual((await router.handle(image))?.result, {
+    mime: 'image/png',
+    base64: 'iVBORw0KGgo=',
+  });
+  deepEqual(requested, ['cat.png']);
+  equal(router.handle({ ...image, sessionId: 'stale-session' }), undefined);
+  router.dispose();
+  equal(router.handle(image), undefined);
+});
+
+test('drops an image response when its session is disposed while reading', async () => {
+  let finish!: (value: { mime: 'image/png'; base64: string }) => void;
+  const pending = new Promise<{ mime: 'image/png'; base64: string }>(
+    resolve => {
+      finish = resolve;
+    }
+  );
+  const router = createRpcRouter(
+    envelope.sessionId,
+    {
+      getSnapshot: () => snapshot,
+      reload: async () => snapshot,
+      apply: () => fail('Unexpected edit'),
+      save: () => fail('Unexpected save'),
+      dispose: () => {},
+    },
+    () => pending
+  );
+  await router.handle(ready);
+  const response = router.handle(image);
+  router.dispose();
+  finish({ mime: 'image/png', base64: 'iVBORw0KGgo=' });
+  equal(await response, undefined);
+});
+
+test('does not reveal host exception details from image resolution', async () => {
+  const router = createRpcRouter(
+    envelope.sessionId,
+    {
+      getSnapshot: () => snapshot,
+      reload: async () => snapshot,
+      apply: () => fail('Unexpected edit'),
+      save: () => fail('Unexpected save'),
+      dispose: () => {},
+    },
+    async () => {
+      throw new Error('C:\\private\\secret.png');
+    }
+  );
+  await router.handle(ready);
+  deepEqual((await router.handle(image))?.error, {
+    code: 'HOST_READ_FAILURE',
+    message: 'The image could not be read.',
+  });
 });
