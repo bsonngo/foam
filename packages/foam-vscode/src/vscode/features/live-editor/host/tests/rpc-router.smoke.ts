@@ -51,6 +51,146 @@ const image = {
   params: { destination: 'cat.png' },
 } satisfies RpcRequest;
 
+const media = {
+  ...ready,
+  id: 'media-1',
+  method: 'media.resolve',
+  params: { destination: 'clip.wav' },
+} satisfies RpcRequest;
+
+const cancelMedia = {
+  ...ready,
+  id: 'cancel-1',
+  method: 'media.cancel',
+  params: { requestId: media.id },
+} satisfies RpcRequest;
+
+function mediaRouter(
+  resolve: NonNullable<Parameters<typeof createRpcRouter>[3]>,
+  open?: NonNullable<Parameters<typeof createRpcRouter>[4]>
+) {
+  return createRpcRouter(
+    envelope.sessionId,
+    {
+      getSnapshot: () => snapshot,
+      reload: async () => snapshot,
+      apply: () => fail('Unexpected edit'),
+      save: () => fail('Unexpected save'),
+      dispose: () => {},
+    },
+    undefined,
+    resolve,
+    open
+  );
+}
+
+test('media.open requires the active session and passes only the raw destination to the Host', async () => {
+  const opened: string[] = [];
+  const router = mediaRouter(
+    async () => ({ mime: 'audio/wav', bytes: new ArrayBuffer(1) }),
+    async destination => {
+      opened.push(destination);
+    }
+  );
+  const request = {
+    ...media,
+    method: 'media.open',
+    params: { destination: './clip.wav' },
+  } as const;
+  const before = await router.handle(request);
+  if (before?.ok !== false) fail('expected invalid session');
+  equal(before.error.code, 'INVALID_SESSION');
+  await router.handle(ready);
+  equal(router.handle({ ...request, sessionId: 'stale' }), undefined);
+  const result = await router.handle(request);
+  if (result?.ok !== true || result.method !== 'media.open')
+    fail('expected open');
+  deepEqual(result.result, { opened: true });
+  deepEqual(opened, ['./clip.wav']);
+  router.dispose();
+  equal(router.handle(request), undefined);
+});
+
+test('media requires handshake, ignores stale sessions and returns binary bytes', async () => {
+  const bytes = Uint8Array.of(0, 128, 255).buffer;
+  let called = 0;
+  const router = mediaRouter(async destination => {
+    equal(destination, 'clip.wav');
+    called++;
+    return { mime: 'audio/wav', bytes };
+  });
+  const early = await router.handle(media);
+  if (early?.ok !== false) fail('expected a failure');
+  equal(early.error.code, 'INVALID_SESSION');
+  await router.handle(ready);
+  equal(router.handle({ ...media, sessionId: 'stale' }), undefined);
+  equal(
+    router.handle({
+      ...media,
+      params: { destination: 'clip.wav', root: 'other' },
+    }),
+    undefined
+  );
+  const result = await router.handle(media);
+  if (result?.ok !== true || result.method !== 'media.resolve')
+    fail('expected media');
+  deepEqual(new Uint8Array(result.result.bytes), new Uint8Array(bytes));
+  equal(called, 1);
+});
+
+test('media keeps one in-flight read through cancellation and disposal', async () => {
+  let finish: () => void = () => fail('no pending read');
+  let signal: AbortSignal | undefined;
+  const router = mediaRouter((_destination, current) => {
+    signal = current;
+    return new Promise(resolve => {
+      finish = () => resolve({ mime: 'audio/wav', bytes: new ArrayBuffer(1) });
+    });
+  });
+  await router.handle(ready);
+  const pending = router.handle(media);
+  const noMatch = await router.handle({
+    ...cancelMedia,
+    params: { requestId: 'different' },
+  });
+  if (noMatch?.ok !== true || noMatch.method !== 'media.cancel')
+    fail('expected cancel response');
+  equal(noMatch.result.cancelled, false);
+  equal(signal?.aborted, false);
+  const cancelled = await router.handle(cancelMedia);
+  if (cancelled?.ok !== true || cancelled.method !== 'media.cancel')
+    fail('expected cancel response');
+  equal(cancelled.result.cancelled, true);
+  equal(signal?.aborted, true);
+  const concurrent = await router.handle({ ...media, id: 'media-2' });
+  if (concurrent?.ok !== false) fail('expected busy');
+  equal(concurrent.error.code, 'MEDIA_BUSY');
+  equal((await router.handle(readSnapshot))?.ok, true);
+  finish();
+  const late = await pending;
+  if (late?.ok !== false) fail('expected cancelled');
+  equal(late.error.code, 'CANCELLED');
+  const disposed = router.handle({ ...media, id: 'media-3' });
+  router.dispose();
+  equal(signal?.aborted, true);
+  finish();
+  equal(await disposed, undefined);
+  equal(router.handle(media), undefined);
+});
+
+test('media hides unexpected host error details', async () => {
+  const router = mediaRouter(async () => {
+    throw new Error('C:/private/file.wav');
+  });
+  await router.handle(ready);
+  const reply = await router.handle(media);
+  if (reply?.ok !== false) fail('expected failure');
+  deepEqual(reply.error, {
+    code: 'HOST_READ_FAILURE',
+    message: 'The media file could not be read.',
+  });
+});
+
 function createRouter(
   getSnapshot: DocumentSyncSession['getSnapshot'],
   applyEdit: DocumentSyncSession['apply'] = () => fail('Unexpected edit'),

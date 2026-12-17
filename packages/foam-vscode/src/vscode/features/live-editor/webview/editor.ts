@@ -25,6 +25,10 @@ import { createLivePreview, livePreview } from './rendering';
 import { blockImages } from './rendering/block-images';
 import { imageSyntax, imageSyntaxInteraction } from './rendering/image-syntax';
 import type { ImageLoader } from './rendering/image-widget';
+import { blockMedia } from './rendering/media';
+import { mediaEmbedSyntax } from './rendering/media';
+import { mediaLinkInteractions } from './rendering/media-links';
+import type { MediaLoader } from './rendering/media-widget';
 import { codeLanguage } from './rendering/languages';
 import { wikilinkSyntax } from './rendering/links';
 
@@ -241,7 +245,10 @@ const webviewDragSelection = ViewPlugin.define(view => {
 });
 
 export const previewMode = [
-  markdown({ ...markdownConfig, extensions: wikilinkSyntax }),
+  markdown({
+    ...markdownConfig,
+    extensions: [wikilinkSyntax, mediaEmbedSyntax],
+  }),
   imageSyntax,
   imageSyntaxInteraction,
   livePreview,
@@ -255,12 +262,18 @@ export const sourceMode = [
   highlightActiveLineGutter(),
 ];
 
-function previewModeWithImages(images: ImageLoader) {
+function previewModeWithImages(
+  images: ImageLoader,
+  media?: MediaLoader,
+  openMedia?: (destination: string) => Promise<void>
+) {
   return [
     ...previewMode.map(extension =>
       extension === livePreview ? createLivePreview(images) : extension
     ),
     blockImages(images),
+    ...(media ? [blockMedia(media)] : []),
+    ...(media && openMedia ? [mediaLinkInteractions(media, openMedia)] : []),
   ];
 }
 
@@ -299,13 +312,17 @@ export function createEditor(
   doc: string,
   onLocalChange: (changes: ChangeSet, doc: Text) => void,
   onSave: () => Promise<void>,
-  images?: ImageLoader
+  images?: ImageLoader,
+  media?: MediaLoader,
+  openMedia?: (destination: string) => Promise<void>
 ) {
   const editing = new Compartment();
   const preview = new Compartment();
   const numbers = new Compartment();
   const editorHistory = createEditorHistory();
-  const liveMode = images ? previewModeWithImages(images) : previewMode;
+  const liveMode = images
+    ? previewModeWithImages(images, media, openMedia)
+    : previewMode;
   const editability = (editable: boolean) => [
     EditorState.readOnly.of(!editable),
     EditorView.editable.of(editable),

@@ -4,6 +4,7 @@ import { createDocumentSync } from './document-sync';
 import { createRpcRouter } from './rpc-router';
 import { getWebviewHtml } from './webview-html';
 import { resolveImageResource } from './image-resolver';
+import { resolveMediaResource } from './media-resolver';
 
 let nextId = 0;
 
@@ -81,12 +82,62 @@ export class LivePreviewEditorProvider
         });
       }
     });
-    const router = createRpcRouter(sessionId, session, destination =>
-      resolveImageResource(
-        document.uri,
-        vscode.workspace.getWorkspaceFolder(document.uri),
-        destination
-      )
+    const router = createRpcRouter(
+      sessionId,
+      session,
+      destination =>
+        resolveImageResource(
+          document.uri,
+          vscode.workspace.getWorkspaceFolder(document.uri),
+          destination
+        ),
+      (destination, signal) => {
+        const folder = vscode.workspace.getWorkspaceFolder(document.uri);
+        const otherFolders = (vscode.workspace.workspaceFolders ?? [])
+          .filter(other => other.uri.toString() !== folder?.uri.toString())
+          .map(other => other.uri);
+        return resolveMediaResource(
+          document.uri,
+          folder?.uri,
+          otherFolders,
+          destination,
+          signal
+        );
+      },
+      async (destination, signal) => {
+        const folder = vscode.workspace.getWorkspaceFolder(document.uri);
+        const otherFolders = (vscode.workspace.workspaceFolders ?? [])
+          .filter(other => other.uri.toString() !== folder?.uri.toString())
+          .map(other => other.uri);
+        const result = await resolveMediaResource(
+          document.uri,
+          folder?.uri,
+          otherFolders,
+          destination,
+          signal
+        );
+        signal.throwIfAborted();
+        const panel = vscode.window.createWebviewPanel(
+          'foam.mediaViewer',
+          'Media',
+          vscode.ViewColumn.Active,
+          { enableScripts: true, localResourceRoots: [] }
+        );
+        const nonce = btoa(
+          String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16)))
+        );
+        const tag = result.mime === 'video/mp4' ? 'video' : 'audio';
+        const ready = panel.webview.onDidReceiveMessage(message => {
+          if (message === 'ready') {
+            ready.dispose();
+            void panel.webview.postMessage(result);
+          }
+        });
+        panel.onDidDispose(() => ready.dispose());
+        panel.webview.html = `<!DOCTYPE html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; media-src blob:; style-src 'nonce-${nonce}';"><meta name="viewport" content="width=device-width, initial-scale=1"><style nonce="${nonce}">video,audio{max-width:100%;width:${
+          tag === 'video' ? '100%' : '480px'
+        }}</style></head><body><${tag} controls preload="metadata" aria-label="Media"></${tag}><script nonce="${nonce}">const media=document.querySelector('${tag}');let url;window.addEventListener('message',event=>{const data=event.data;if(data&&data.mime&&data.bytes instanceof ArrayBuffer){url=URL.createObjectURL(new Blob([data.bytes],{type:data.mime}));media.src=url;}});window.addEventListener('pagehide',()=>{media.pause();media.removeAttribute('src');if(url)URL.revokeObjectURL(url)});acquireVsCodeApi().postMessage('ready');</script></body></html>`;
+      }
     );
     if (tracked.sessions++ === 0) {
       tracked.listeners.push(

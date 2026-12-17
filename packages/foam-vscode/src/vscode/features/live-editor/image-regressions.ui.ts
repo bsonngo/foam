@@ -75,10 +75,11 @@ test('selection crosses image widgets and releases after dragging outside the we
   const first = await lines.first().boundingBox();
   const last = await lines.last().boundingBox();
   if (!first || !last) throw new Error('Editor lines are not drawn');
-  for (const [start, end] of [
+  for (const [index, [start, end]] of [
     [first, last],
     [last, first],
-  ]) {
+  ].entries()) {
+    if (index > 0) await lines.last().click();
     await vscode.page.mouse.move(start.x + 30, start.y + start.height / 2);
     await vscode.page.mouse.down();
     await vscode.page.mouse.move(end.x + 30, end.y + end.height / 2, {
@@ -91,7 +92,7 @@ test('selection crosses image widgets and releases after dragging outside the we
     expect(await frame.locator('.foam-block-image img').count()).toBe(1);
     expect(
       await frame.locator('.cm-line').filter({ hasText: '![Block]' }).count()
-    ).toBe(0);
+    ).toBe(1);
   }
   await lines.last().click();
   await vscode.page.mouse.move(first.x + 30, first.y + first.height / 2);

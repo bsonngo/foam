@@ -530,6 +530,7 @@ body.vscode-light .foam-code-end {
   place-items: center;
   text-align: center;
   overflow-wrap: anywhere;
+  cursor: text;
 }
 
 .foam-inline-image.foam-image-error {
@@ -597,4 +598,91 @@ body.vscode-light .foam-code-end {
 .foam-wikilink {
   color: var(--foam-accent);
   text-decoration: underline;
+}
+
+.foam-media-widget {
+  box-sizing: border-box;
+  display: block;
+  inline-size: 100%;
+  max-inline-size: 100%;
+  padding-block: 0.5em;
+  margin-block: 0.25em;
+}
+
+.foam-media-widget video,
+.foam-media-widget audio {
+  display: block;
+  max-inline-size: 100%;
+}
+
+.foam-media-widget video {
+  inline-size: min(100%, 640px);
+  block-size: auto;
+  aspect-ratio: auto 16 / 9;
+}
+
+.foam-media-widget audio {
+  inline-size: min(100%, 480px);
+}
+
+.foam-media-status {
+  color: var(--vscode-descriptionForeground, currentColor);
+}
+
+.foam-media-error {
+  display: grid;
+  place-items: center;
+  text-align: center;
+  min-block-size: 2.5em;
+  padding: 0.35em 0.65em;
+  border-radius: 0.25em;
+  color: var(--vscode-editor-foreground);
+  background: color-mix(
+    in srgb,
+    var(--vscode-editor-background) 93%,
+    var(--vscode-editor-foreground)
+  );
+  overflow-wrap: anywhere;
+  cursor: text;
+}
+
+.foam-audio-widget.foam-media-error {
+  inline-size: min(100%, 480px);
+}
+
+.foam-video-widget.foam-media-error {
+  inline-size: min(100%, 640px);
+  aspect-ratio: 16 / 9;
+  min-block-size: 0;
+  color: #f3f3f3;
+  background: #171717;
+}
+
+.foam-media-hover {
+  position: fixed;
+  z-index: 20;
+  inline-size: min(340px, calc(100vw - 16px));
+  max-block-size: min(360px, calc(100vh - 16px));
+  overflow: auto;
+  padding: 0.4em;
+  border: 1px solid
+    var(--vscode-editorWidget-border, var(--vscode-editor-foreground));
+  border-radius: 0.3em;
+  background: var(
+    --vscode-editorWidget-background,
+    var(--vscode-editor-background)
+  );
+  box-shadow: 0 4px 16px #0004;
+}
+
+.foam-media-hover .foam-media-widget {
+  margin: 0;
+}
+
+.foam-media-link {
+  cursor: pointer;
+}
+
+.foam-media-link:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
 }

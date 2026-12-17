@@ -1,6 +1,8 @@
 import {
   MAX_IMAGE_BYTES,
   MAX_IMAGE_DESTINATION_LENGTH,
+  MAX_MEDIA_BYTES,
+  MAX_MEDIA_DESTINATION_LENGTH,
   PROTOCOL_VERSION,
   RPC_CHANNEL,
 } from './protocol';
@@ -11,6 +13,7 @@ import type {
   DocumentSnapshot,
   DocumentStatus,
   HostToWebviewMessage,
+  MediaResult,
   RpcError,
   RpcResponse,
   TextChange,
@@ -207,13 +210,25 @@ export function isWebviewToHostMessage(
         isRevision(params.base)
       );
     case 'image.resolve':
+    case 'media.resolve':
+    case 'media.open':
       return (
         isRecord(params) &&
         Reflect.ownKeys(params).length === 1 &&
         Object.hasOwn(params, 'destination') &&
         typeof params.destination === 'string' &&
         params.destination.length > 0 &&
-        params.destination.length <= MAX_IMAGE_DESTINATION_LENGTH
+        params.destination.length <=
+          (value.method === 'image.resolve'
+            ? MAX_IMAGE_DESTINATION_LENGTH
+            : MAX_MEDIA_DESTINATION_LENGTH)
+      );
+    case 'media.cancel':
+      return (
+        isRecord(params) &&
+        Reflect.ownKeys(params).length === 1 &&
+        Object.hasOwn(params, 'requestId') &&
+        isId(params.requestId)
       );
     default:
       return false;
@@ -249,7 +264,10 @@ export function isHostToWebviewMessage(
     method !== 'document.snapshot' &&
     method !== 'document.apply' &&
     method !== 'document.save' &&
-    method !== 'image.resolve'
+    method !== 'image.resolve' &&
+    method !== 'media.resolve' &&
+    method !== 'media.cancel' &&
+    method !== 'media.open'
   ) {
     return false;
   }
@@ -274,5 +292,39 @@ export function isHostToWebviewMessage(
   if (method === 'image.resolve') {
     return isImageResult(result);
   }
+  if (method === 'media.resolve') {
+    return isMediaResult(result);
+  }
+  if (method === 'media.cancel') {
+    return (
+      isRecord(result) &&
+      Reflect.ownKeys(result).length === 1 &&
+      Object.hasOwn(result, 'cancelled') &&
+      typeof result.cancelled === 'boolean'
+    );
+  }
+  if (method === 'media.open') {
+    return (
+      isRecord(result) &&
+      Reflect.ownKeys(result).length === 1 &&
+      result.opened === true
+    );
+  }
   return isSnapshot(result);
+}
+
+export function isMediaResult(result: unknown): result is MediaResult {
+  return (
+    isRecord(result) &&
+    Reflect.ownKeys(result).length === 2 &&
+    Object.hasOwn(result, 'mime') &&
+    Object.hasOwn(result, 'bytes') &&
+    (result.mime === 'video/mp4' ||
+      result.mime === 'audio/mpeg' ||
+      result.mime === 'audio/wav' ||
+      result.mime === 'audio/ogg') &&
+    result.bytes instanceof ArrayBuffer &&
+    result.bytes.byteLength > 0 &&
+    result.bytes.byteLength <= MAX_MEDIA_BYTES
+  );
 }

@@ -110,13 +110,19 @@ const config = {
           },
         },
         {
-          name: 'live-editor-image-resolver',
+          name: 'live-editor-resource-resolvers',
           setup(build) {
-            build.onResolve({ filter: /\/image-resolver$/ }, args => ({
-              path: require.resolve(
-                args.resolveDir + '/image-resolver-web-extension.ts'
-              ),
-            }));
+            build.onResolve(
+              { filter: /^\.\/(image|media)-resolver$/ },
+              args => ({
+                path: require.resolve(
+                  args.resolveDir +
+                    '/' +
+                    args.path.slice(2) +
+                    '-web-extension.ts'
+                ),
+              })
+            );
           },
         },
         {

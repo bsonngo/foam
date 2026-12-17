@@ -46,7 +46,7 @@ test('standalone images become block ranges while inline images remain inline', 
   expect(widgets).toHaveLength(1);
 });
 
-test('selection keeps block image visible and an explicit toggle shows editable source', () => {
+test('selection reveals one block image source and restores its replacement on exit', () => {
   const field = blockImages(loader);
   let state = EditorState.create({
     doc: 'Text\n![Photo](./photo.png)\n',
@@ -54,13 +54,13 @@ test('selection keeps block image visible and an explicit toggle shows editable 
   });
   expect(ranges(field, state)).toHaveLength(1);
   state = state.update({ selection: { anchor: 10 } }).state;
-  expect(ranges(field, state)).toHaveLength(1);
   const from = state.doc.line(2).from;
   const to = state.doc.line(2).to;
+  expect(ranges(field, state)).toEqual([[to, to]]);
   state = state.update({ effects: showImageSyntax.of({ from, to }) }).state;
   expect(ranges(field, state)).toEqual([[to, to]]);
   state = state.update({ selection: { anchor: 0 } }).state;
-  expect(ranges(field, state)).toHaveLength(1);
+  expect(ranges(field, state)).toEqual([[from, to]]);
   state = state.update({ effects: hideImageSyntax.of(null) }).state;
   expect(ranges(field, state)).toEqual([[from, to]]);
 });

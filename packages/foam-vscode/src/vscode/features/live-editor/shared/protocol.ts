@@ -6,6 +6,15 @@ export const RPC_CHANNEL = 'foam.live-editor';
  */
 export const MAX_IMAGE_BYTES = 1024 * 1024;
 export const MAX_IMAGE_DESTINATION_LENGTH = 2048;
+export const MAX_MEDIA_BYTES = 5 * 1024 * 1024;
+export const MAX_MEDIA_DESTINATION_LENGTH = 2048;
+
+export type MediaMime = 'video/mp4' | 'audio/mpeg' | 'audio/wav' | 'audio/ogg';
+
+export interface MediaResult {
+  mime: MediaMime;
+  bytes: ArrayBuffer;
+}
 
 /** Zero-based line and character, with character measured in UTF-16 code units. */
 export interface TextPosition {
@@ -88,6 +97,18 @@ interface RpcMethodMap {
       mime: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
       base64: string;
     };
+  };
+  'media.resolve': {
+    params: { destination: string };
+    result: MediaResult;
+  };
+  'media.cancel': {
+    params: { requestId: string };
+    result: { cancelled: boolean };
+  };
+  'media.open': {
+    params: { destination: string };
+    result: { opened: boolean };
   };
 }
 

@@ -1,6 +1,8 @@
 import type { markdown } from '@codemirror/lang-markdown';
 import { Decoration } from '@codemirror/view';
 import type { MarkdownNode, PreviewDecorations } from './decorations';
+import { readMediaLink } from './media';
+import { isImageSyntaxShown } from './image-syntax';
 
 type MarkdownConfig = NonNullable<
   NonNullable<Parameters<typeof markdown>[0]>['extensions']
@@ -68,16 +70,30 @@ export function decorateLink(
     case 'Link': {
       const [open, close, destinationOpen, destinationClose] =
         node.getChildren('LinkMark');
+      const media = readMediaLink(decorations.state, node);
       if (
         !destinationClose ||
         open.to >= close.from ||
         destinationOpen.from !== close.to ||
         node.to > decorations.state.doc.lineAt(node.from).to ||
-        decorations.selects(node)
+        (decorations.selects(node) &&
+          (!media || isImageSyntaxShown(decorations.state, node.from, node.to)))
       ) {
         return false;
       }
-      decorations.add(linkStyle.range(open.to, close.from));
+      decorations.add(
+        media
+          ? Decoration.mark({
+              class: 'foam-link foam-media-link',
+              attributes: {
+                'data-media-from': String(node.from),
+                role: 'link',
+                tabindex: '0',
+                'aria-label': `Open ${media.label || media.kind}`,
+              },
+            }).range(open.to, close.from)
+          : linkStyle.range(open.to, close.from)
+      );
       decorations.hide(open);
       decorations.hide({ from: close.from, to: node.to });
       break;

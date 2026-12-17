@@ -60,11 +60,14 @@ export function isWithinRoot(
   );
 }
 
-function parseDestination(raw: string): {
+export function parseDestination(
+  raw: string,
+  maxLength = MAX_IMAGE_DESTINATION_LENGTH
+): {
   path: string;
   rootRelative: boolean;
 } {
-  if (!raw || raw.length > MAX_IMAGE_DESTINATION_LENGTH) {
+  if (!raw || raw.length > maxLength) {
     throw new ImageResolveError('MALFORMED_DESTINATION');
   }
   let destination = raw;

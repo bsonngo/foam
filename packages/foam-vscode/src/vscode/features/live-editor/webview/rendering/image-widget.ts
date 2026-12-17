@@ -127,6 +127,32 @@ export function imageWidgetType(images: ImageLoader, block = false) {
         },
       };
       mounts.set(wrapper, mount);
+      const revealSource = () => {
+        if (!view || this.from === undefined || this.to === undefined) return;
+        const length = this.to - this.from;
+        const position = view.posAtDOM(wrapper);
+        const line = view.state.doc.lineAt(position);
+        const from = block
+          ? line.from + line.text.length - line.text.trimStart().length
+          : position - (mount.syntaxShown ? length : 0);
+        view.dispatch({
+          selection: { anchor: from + Math.min(2, length) },
+          effects: showImageSyntax.of({ from, to: from + length }),
+        });
+        view.focus();
+      };
+      wrapper.addEventListener('click', () => {
+        if (wrapper.classList.contains('foam-image-error')) revealSource();
+      });
+      wrapper.addEventListener('keydown', event => {
+        if (
+          wrapper.classList.contains('foam-image-error') &&
+          (event.key === 'Enter' || event.key === ' ')
+        ) {
+          event.preventDefault();
+          revealSource();
+        }
+      });
       const toolbar = (resource: ImageResourceHandle, media: HTMLElement) => {
         if (!view || this.from === undefined || this.to === undefined) return;
         const controls = document.createElement('span');
@@ -173,19 +199,7 @@ export function imageWidgetType(images: ImageLoader, block = false) {
           'Show Syntax',
           'M5 5 2 8l3 3m6-6 3 3-3 3M9 3 7 13'
         );
-        syntax.addEventListener('click', () => {
-          const length = this.to! - this.from!;
-          const position = view.posAtDOM(wrapper);
-          const line = view.state.doc.lineAt(position);
-          const from = block
-            ? line.from + line.text.length - line.text.trimStart().length
-            : position - (mount.syntaxShown ? length : 0);
-          view.dispatch({
-            selection: { anchor: from + Math.min(2, length) },
-            effects: showImageSyntax.of({ from, to: from + length }),
-          });
-          view.focus();
-        });
+        syntax.addEventListener('click', revealSource);
         controls.append(zoom, syntax);
         media.append(controls);
       };
@@ -212,6 +226,8 @@ export function imageWidgetType(images: ImageLoader, block = false) {
           image.onerror = () => {
             if (!abort.signal.aborted) {
               wrapper.className += ' foam-image-error';
+              wrapper.tabIndex = 0;
+              wrapper.setAttribute('role', 'button');
               wrapper.textContent = 'Image could not be displayed.';
               resource.release();
               loaded = undefined;
@@ -225,6 +241,8 @@ export function imageWidgetType(images: ImageLoader, block = false) {
         error => {
           if (!abort.signal.aborted) {
             wrapper.className += ' foam-image-error';
+            wrapper.tabIndex = 0;
+            wrapper.setAttribute('role', 'button');
             wrapper.textContent = imageFailureMessage(this.destination, error);
             view?.requestMeasure();
           }
@@ -241,7 +259,7 @@ export function imageWidgetType(images: ImageLoader, block = false) {
     ignoreEvent(event: Event): boolean {
       return (
         event.target instanceof Element &&
-        !!event.target.closest('.foam-image-toolbar')
+        !!event.target.closest('.foam-image-toolbar, .foam-image-error')
       );
     }
   };

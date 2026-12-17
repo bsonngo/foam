@@ -15,6 +15,8 @@ test('live editor CSP allows only Blob images and keeps script restrictions', ()
   expect(csp).toContain("style-src vscode-webview-resource: 'unsafe-inline'");
   expect(csp).toMatch(/script-src 'nonce-[^']+'/);
   expect(csp).toContain('img-src blob:');
+  expect(csp).toContain('media-src blob:');
+  expect(csp).not.toMatch(/media-src[^;]*(?:\*|https:|file:|data:)/);
   expect(csp).not.toMatch(/img-src[^;]*(?:\*|https:|file:|data:)/);
   expect(csp).not.toContain('unsafe-eval');
 });

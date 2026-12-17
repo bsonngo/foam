@@ -1,5 +1,6 @@
 import type { EditorState } from '@codemirror/state';
 import type { MarkdownNode, Span } from './decorations';
+import { mediaKind } from './media';
 
 export interface InlineImage extends Span {
   destination: string;
@@ -22,6 +23,14 @@ export function readInlineImage(
   state: EditorState,
   node: MarkdownNode
 ): InlineImage | undefined {
+  const image = readMarkdownImage(state, node);
+  return image && !mediaKind(image.destination) ? image : undefined;
+}
+
+export function readMarkdownImage(
+  state: EditorState,
+  node: MarkdownNode
+): InlineImage | undefined {
   if (node.name !== 'Image' || node.to > state.doc.lineAt(node.from).to) {
     return undefined;
   }
@@ -38,10 +47,11 @@ export function readInlineImage(
   ) {
     return undefined;
   }
+  const destination = state.doc.sliceString(url.from, url.to);
   return {
     from: node.from,
     to: node.to,
     alt: state.doc.sliceString(marks[0].to, marks[1].from),
-    destination: state.doc.sliceString(url.from, url.to),
+    destination,
   };
 }

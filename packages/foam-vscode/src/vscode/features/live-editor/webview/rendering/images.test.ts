@@ -15,6 +15,9 @@ function fakeDocument() {
     createElement(tag: string) {
       return {
         tag,
+        classList: { contains: () => false },
+        addEventListener: () => {},
+        setAttribute: () => {},
         textContent: '',
         children: [] as Array<{
           tag: string;

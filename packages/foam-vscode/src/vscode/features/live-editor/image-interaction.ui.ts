@@ -179,10 +179,11 @@ test('inline drag selection keeps the image and Source Mode closes an open zoom'
   const first = await lines.first().boundingBox();
   const second = await lines.nth(1).boundingBox();
   if (!first || !second) throw new Error('Editor lines are missing');
-  for (const [start, end] of [
+  for (const [index, [start, end]] of [
     [first, second],
     [second, first],
-  ]) {
+  ].entries()) {
+    if (index > 0) await lines.last().click();
     await vscode.page.mouse.move(start.x + 10, start.y + start.height / 2);
     await vscode.page.mouse.down();
     await vscode.page.mouse.move(end.x + 40, end.y + end.height / 2, {
@@ -190,6 +191,11 @@ test('inline drag selection keeps the image and Source Mode closes an open zoom'
     });
     await vscode.page.mouse.up();
     await expect.poll(() => image.count()).toBe(1);
+    await expect
+      .poll(() =>
+        frame.locator('.cm-line').filter({ hasText: '![Inline]' }).count()
+      )
+      .toBe(1);
   }
   await image.hover();
   await frame.getByRole('button', { name: 'Zoom image' }).click();

@@ -1,6 +1,10 @@
 import { equal } from 'node:assert/strict';
 import { test } from 'node:test';
 import {
+  MAX_MEDIA_BYTES,
+  MAX_MEDIA_DESTINATION_LENGTH,
+} from '../../shared/protocol';
+import {
   MAX_IMAGE_BYTES,
   MAX_IMAGE_DESTINATION_LENGTH,
   PROTOCOL_VERSION,
@@ -68,6 +72,11 @@ const image = {
   method: 'image.resolve',
   params: { destination: 'cat.png' },
 } satisfies WebviewToHostMessage;
+const openMedia = {
+  ...ready,
+  method: 'media.open',
+  params: { destination: './clip.mp4' },
+} satisfies WebviewToHostMessage;
 
 const readyResponse = {
   ...envelope,
@@ -121,10 +130,38 @@ test('accepts requests for every method and an empty change list', () => {
     apply,
     save,
     image,
+    openMedia,
     { ...apply, params: { base, changes: [] } },
   ]) {
     equal(isWebviewToHostMessage(message), true);
   }
+});
+
+test('media.open permits only a destination and a narrow success result', () => {
+  equal(isWebviewToHostMessage(openMedia), true);
+  equal(
+    isWebviewToHostMessage({
+      ...openMedia,
+      params: { destination: './clip.mp4', documentUri: 'file:///private' },
+    }),
+    false
+  );
+  equal(
+    isHostToWebviewMessage({
+      ...readyResponse,
+      method: 'media.open',
+      result: { opened: true },
+    }),
+    true
+  );
+  equal(
+    isHostToWebviewMessage({
+      ...readyResponse,
+      method: 'media.open',
+      result: { opened: true, fsPath: 'C:/private' },
+    }),
+    false
+  );
 });
 
 test('bounds image request and response payloads', () => {
@@ -411,3 +448,65 @@ for (const [description, message] of invalidHostMessages) {
     equal(isHostToWebviewMessage(message), false);
   });
 }
+
+test('media resolve accepts only the raw destination and cancel only a request id', () => {
+  const request = { ...image, method: 'media.resolve' };
+  equal(
+    isWebviewToHostMessage({ ...request, params: { destination: 'a.wav' } }),
+    true
+  );
+  for (const params of [
+    { destination: '' },
+    { destination: 'x'.repeat(MAX_MEDIA_DESTINATION_LENGTH + 1) },
+    { destination: 'a.wav', documentUri: 'file:///private' },
+    { destination: 'a.wav', root: 'private' },
+    { destination: 42 },
+  ]) {
+    equal(isWebviewToHostMessage({ ...request, params }), false);
+  }
+  const cancel = { ...request, method: 'media.cancel' };
+  equal(
+    isWebviewToHostMessage({ ...cancel, params: { requestId: 'pending' } }),
+    true
+  );
+  equal(
+    isWebviewToHostMessage({
+      ...cancel,
+      params: { requestId: 'pending', destination: 'a.wav' },
+    }),
+    false
+  );
+});
+
+test('media resolve validates the copied ArrayBuffer, MIME and size', () => {
+  const response = {
+    ...image,
+    type: 'response',
+    method: 'media.resolve',
+    ok: true,
+  };
+  const bytes = Uint8Array.of(0, 128, 255).buffer;
+  equal(
+    isHostToWebviewMessage(
+      structuredClone({ ...response, result: { mime: 'audio/wav', bytes } })
+    ),
+    true
+  );
+  equal(
+    isHostToWebviewMessage({
+      ...response,
+      result: { mime: 'video/mp4', bytes: new ArrayBuffer(MAX_MEDIA_BYTES) },
+    }),
+    true
+  );
+  for (const result of [
+    { mime: 'audio/wav', bytes: new ArrayBuffer(0) },
+    { mime: 'audio/wav', bytes: new ArrayBuffer(MAX_MEDIA_BYTES + 1) },
+    { mime: 'video/webm', bytes },
+    { mime: 'audio/wav', bytes: new Uint8Array(bytes) },
+    { mime: 'audio/wav', bytes: 'AAAA' },
+    { mime: 'audio/wav', bytes, url: 'file:///private' },
+  ]) {
+    equal(isHostToWebviewMessage({ ...response, result }), false);
+  }
+});

@@ -1,9 +1,15 @@
 import { PROTOCOL_VERSION, RPC_CHANNEL } from '../shared/protocol';
-import type { RpcError, RpcRequest, RpcResponse } from '../shared/protocol';
+import type {
+  MediaResult,
+  RpcError,
+  RpcRequest,
+  RpcResponse,
+} from '../shared/protocol';
 import { isWebviewToHostMessage } from '../shared/protocol-validation';
 import { DocumentSyncError } from './document-sync';
 import type { DocumentSyncSession } from './document-sync';
 import { ImageResolveError } from './image-resolver';
+import { MediaResolveError } from './media-errors';
 
 function toRpcError(error: unknown): RpcError {
   return error instanceof ImageResolveError
@@ -23,10 +29,16 @@ export function createRpcRouter(
     destination: string
   ) => Promise<
     Extract<RpcResponse, { method: 'image.resolve'; ok: true }>['result']
-  >
+  >,
+  resolveMedia?: (
+    destination: string,
+    signal: AbortSignal
+  ) => Promise<MediaResult>,
+  openMedia?: (destination: string, signal: AbortSignal) => Promise<void>
 ) {
   let disposed = false;
   let ready = false;
+  let activeMedia: { id: string; controller: AbortController } | undefined;
 
   return {
     get ready(): boolean {
@@ -74,6 +86,17 @@ export function createRpcRouter(
               message: 'The editor session is unavailable.',
             });
           }
+          if (
+            (method === 'media.resolve' ||
+              method === 'media.cancel' ||
+              method === 'media.open') &&
+            !ready
+          ) {
+            return failure({
+              code: 'INVALID_SESSION',
+              message: 'The editor session is unavailable.',
+            });
+          }
           switch (method) {
             case 'document.apply':
               return {
@@ -114,8 +137,75 @@ export function createRpcRouter(
                 ok: true,
                 result: await resolveImage(request.params.destination),
               };
+            case 'media.resolve': {
+              if (!resolveMedia)
+                throw new MediaResolveError('UNSUPPORTED_ENVIRONMENT');
+              if (activeMedia)
+                return failure({
+                  code: 'MEDIA_BUSY',
+                  message: 'Another media file is being read.',
+                });
+              const controller = new AbortController();
+              activeMedia = { id: request.id, controller };
+              try {
+                const result = await resolveMedia(
+                  request.params.destination,
+                  controller.signal
+                );
+                if (controller.signal.aborted)
+                  throw new MediaResolveError('CANCELLED');
+                return { ...response, method, ok: true, result };
+              } catch (error) {
+                if (controller.signal.aborted)
+                  throw new MediaResolveError('CANCELLED');
+                throw error;
+              } finally {
+                activeMedia = undefined;
+              }
+            }
+            case 'media.cancel': {
+              const active = activeMedia;
+              const cancelled =
+                active !== undefined && active.id === request.params.requestId;
+              if (cancelled) active.controller.abort();
+              return { ...response, method, ok: true, result: { cancelled } };
+            }
+            case 'media.open': {
+              if (!openMedia)
+                throw new MediaResolveError('UNSUPPORTED_ENVIRONMENT');
+              if (activeMedia)
+                return failure({
+                  code: 'MEDIA_BUSY',
+                  message: 'Another media file is being read.',
+                });
+              const controller = new AbortController();
+              activeMedia = { id: request.id, controller };
+              try {
+                await openMedia(request.params.destination, controller.signal);
+                if (disposed || controller.signal.aborted)
+                  throw new MediaResolveError('CANCELLED');
+                return {
+                  ...response,
+                  method,
+                  ok: true,
+                  result: { opened: true },
+                };
+              } finally {
+                activeMedia = undefined;
+              }
+            }
           }
         } catch (error) {
+          if (
+            request.method === 'media.resolve' ||
+            request.method === 'media.open'
+          ) {
+            const safe =
+              error instanceof MediaResolveError
+                ? error
+                : new MediaResolveError('HOST_READ_FAILURE');
+            return failure({ code: safe.code, message: safe.message });
+          }
           if (
             request.method === 'image.resolve' &&
             !(error instanceof ImageResolveError)
@@ -133,6 +223,7 @@ export function createRpcRouter(
 
     dispose(): void {
       disposed = true;
+      activeMedia?.controller.abort();
       document.dispose();
     },
   };

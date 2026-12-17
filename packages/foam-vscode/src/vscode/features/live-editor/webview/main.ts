@@ -3,6 +3,7 @@ import type { Draft } from './document-sync';
 import { createEditor } from './editor';
 import { createRpcClient } from './rpc-client';
 import { createImageResourceClient } from './image-resources';
+import { createMediaResourceClient } from './media-resources';
 
 declare function acquireVsCodeApi(): {
   postMessage(message: unknown): void;
@@ -191,12 +192,15 @@ if (!sessionId) {
     }
   });
   const images = createImageResourceClient(rpc);
+  const media = createMediaResourceClient(rpc);
   const editor = createEditor(
     container,
     '',
     (changes, doc) => sync.localChange(changes, doc),
     () => sync.save(),
-    images
+    images,
+    media,
+    destination => rpc.request('media.open', { destination }).then(() => {})
   );
   container.prepend(createEditorMenu(editor, controls.signal));
 
@@ -345,6 +349,7 @@ if (!sessionId) {
       controls.abort();
       sync.dispose();
       images.dispose();
+      media.dispose();
       rpc.dispose();
       editor.view.destroy();
     },
