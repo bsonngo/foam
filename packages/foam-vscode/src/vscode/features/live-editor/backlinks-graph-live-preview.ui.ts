@@ -122,22 +122,20 @@ test('integrates Connections and Foam Graph with Live Preview without global Mar
             content?.cmTile?.root?.view?.scrollDOM.scrollTop ?? 0;
           return {
             joined: marks.map(m => m.textContent ?? '').join('\n'),
+            scrolled: scrollTop > 0,
             scrollTop,
           };
         }),
-      { ...DRAWN, message: 'tomatoes.md reveals and highlights backlink line' }
+      {
+        ...DRAWN,
+        message:
+          'tomatoes.md reveals, highlights, and scrolls to backlink line',
+      }
     )
     .toMatchObject({
       joined: expect.stringContaining('Curling leaves: check the watering.'),
-      scrollTop: expect.any(Number),
+      scrolled: true,
     });
-  const scrollAfterReveal = await tomatoesFrame!.evaluate(() => {
-    const content = document.querySelector('.cm-content') as
-      | (HTMLElement & { cmTile?: { root?: { view?: EditorView } } })
-      | null;
-    return content?.cmTile?.root?.view?.scrollDOM.scrollTop ?? 0;
-  });
-  expect(scrollAfterReveal).toBeGreaterThan(0);
 
   // 4. Show Graph while tomatoes.md is active in Live Preview -> initially selects tomatoes.md
   await vscode.runCommand('Foam: Show Graph');

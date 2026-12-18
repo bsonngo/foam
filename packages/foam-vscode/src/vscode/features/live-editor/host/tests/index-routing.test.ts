@@ -54,6 +54,8 @@ const captured = vi.hoisted(() => ({
     | ((document: TextDocument, position: TextPosition) => Promise<unknown>)
     | undefined,
   onDidChangeListeners: [] as Array<(event: unknown) => void>,
+  onDidCloseListeners: [] as Array<(doc: TextDocument) => void>,
+  textDocuments: [] as TextDocument[],
 }));
 vi.mock('vscode', () => ({
   commands: {
@@ -73,12 +75,18 @@ vi.mock('vscode', () => ({
     showErrorMessage: captured.showErrorMessage,
   },
   workspace: {
-    textDocuments: [],
+    get textDocuments() {
+      return captured.textDocuments;
+    },
     workspaceFolders: [],
     getWorkspaceFolder: captured.getWorkspaceFolder,
     fs: { stat: captured.stat },
     onDidChangeTextDocument: (listener: (event: unknown) => void) => {
       captured.onDidChangeListeners.push(listener);
+      return { dispose: vi.fn() };
+    },
+    onDidCloseTextDocument: (listener: (doc: TextDocument) => void) => {
+      captured.onDidCloseListeners.push(listener);
       return { dispose: vi.fn() };
     },
   },
@@ -1009,4 +1017,94 @@ it('handles uppercase .MD extension without doubling .md and distinguishes self-
   });
   expect(fetchAndSet).toHaveBeenCalledTimes(1);
   expect(captured.openAndRevealCalls).toHaveLength(1);
+});
+
+it('memoizes parser.parse per open (uri, version) and invalidates on version bump or document close', async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'foam-parse-cache-'));
+  try {
+    const root = URI.file(dir);
+    const sourcePath = path.join(dir, 'source.md');
+    const targetPath = path.join(dir, 'target.md');
+    await writeFile(sourcePath, '# Source\n\nSee [[target]].\n', 'utf8');
+    await writeFile(targetPath, '# Target\n\nTarget body.\n', 'utf8');
+
+    const parser = createMarkdownParser([]);
+    const parseSpy = vi.spyOn(parser, 'parse');
+    const workspace = new FoamWorkspace([root]);
+    const dataStore = {
+      list: async () => [URI.file(sourcePath), URI.file(targetPath)],
+      read: async (uri: URI) => {
+        if (uri.isEqual(URI.file(sourcePath))) {
+          return '# Source\n\nSee [[target]].\n';
+        }
+        return '# Target\n\nTarget body.\n';
+      },
+    } as unknown as IDataStore;
+    const mdProvider = new MarkdownResourceProvider(dataStore, parser);
+    workspace.registerProvider(mdProvider);
+    await workspace.fetchAndSet(URI.file(sourcePath));
+    await workspace.fetchAndSet(URI.file(targetPath));
+
+    const graph = FoamGraph.fromWorkspace(workspace);
+    const tags = FoamTags.fromWorkspace(workspace);
+
+    const context = { subscriptions: [], extensionUri: undefined };
+    await liveEditor(
+      context as unknown as ExtensionContext,
+      Promise.resolve({
+        workspace,
+        graph,
+        tags,
+        services: { parser },
+      } as unknown as Foam)
+    );
+
+    let docVersion = 1;
+    let docText = '# Source\n\nSee [[target]].\n';
+    const sourceDoc = {
+      uri: URI.file(sourcePath),
+      get version() {
+        return docVersion;
+      },
+      isClosed: false,
+      getText: () => docText,
+      lineCount: 3,
+      lineAt: (n: number) => {
+        const lines = docText.split('\n');
+        return { range: { end: { character: lines[n]?.length ?? 0 } } };
+      },
+    } as unknown as TextDocument;
+    captured.textDocuments = [sourceDoc];
+    captured.stat.mockResolvedValue({ type: 1 });
+    parseSpy.mockClear();
+
+    await captured.provideHover!(sourceDoc, { line: 2, character: 6 });
+    await captured.provideCompletion!(sourceDoc, { line: 2, character: 8 });
+    await captured.openLink!(sourceDoc, { line: 2, character: 6 });
+
+    const sourceParsesAtV1 = parseSpy.mock.calls.filter(call =>
+      call[0].isEqual(URI.file(sourcePath))
+    );
+    expect(sourceParsesAtV1).toHaveLength(1);
+
+    docVersion = 2;
+    docText = '# Source\n\nSee [[target]]. \n';
+    await captured.provideHover!(sourceDoc, { line: 2, character: 6 });
+    const sourceParsesAtV2 = parseSpy.mock.calls.filter(call =>
+      call[0].isEqual(URI.file(sourcePath))
+    );
+    expect(sourceParsesAtV2).toHaveLength(2);
+
+    for (const listener of captured.onDidCloseListeners) {
+      listener(sourceDoc);
+    }
+    await captured.provideHover!(sourceDoc, { line: 2, character: 6 });
+    const sourceParsesAfterClose = parseSpy.mock.calls.filter(call =>
+      call[0].isEqual(URI.file(sourcePath))
+    );
+    expect(sourceParsesAfterClose).toHaveLength(3);
+  } finally {
+    captured.textDocuments = [];
+    await rm(dir, { recursive: true, force: true });
+  }
 });

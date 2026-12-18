@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { fromVsCodeUri, toVsCodeUri } from '../../utils/vsc-utils';
 import { Config, Location, Range } from '@foam/core';
-import type { Foam, URI } from '@foam/core';
+import type { Foam, Resource, URI } from '@foam/core';
 import {
   LivePreviewEditorProvider,
   openMediaViewerPanel,
@@ -94,6 +94,11 @@ export default async function liveEditor(
   let resolverState:
     | Promise<{
         foam: Foam;
+        parseCache: Map<
+          string,
+          { version: number; text: string; resource: Resource }
+        >;
+        cachedParser: { parse(uri: URI, text: string): Resource };
         resolve: ReturnType<typeof createNoteEmbedResolver>;
         openLink: ReturnType<typeof createLinkNavigator>;
         ambiguousPicker: ReturnType<typeof createAmbiguousLinkPicker>;
@@ -223,15 +228,53 @@ export default async function liveEditor(
           return false;
         }
       };
+      const MAX_PARSE_CACHE_ENTRIES = 16;
+      const parseCache = new Map<
+        string,
+        { version: number; text: string; resource: Resource }
+      >();
+      const cachedParser = {
+        parse(uri: URI, text: string): Resource {
+          const openDoc = vscode.workspace.textDocuments.find(open =>
+            fromVsCodeUri(open.uri).isEqual(uri)
+          );
+          if (!openDoc) {
+            return foam.services.parser.parse(uri, text);
+          }
+          const key = uri.toString();
+          const hit = parseCache.get(key);
+          if (hit && hit.version === openDoc.version && hit.text === text) {
+            parseCache.delete(key);
+            parseCache.set(key, hit);
+            return hit.resource;
+          }
+          const resource = foam.services.parser.parse(uri, text);
+          parseCache.delete(key);
+          parseCache.set(key, {
+            version: openDoc.version,
+            text,
+            resource,
+          });
+          if (parseCache.size > MAX_PARSE_CACHE_ENTRIES) {
+            const oldestKey = parseCache.keys().next().value;
+            if (oldestKey !== undefined) {
+              parseCache.delete(oldestKey);
+            }
+          }
+          return resource;
+        },
+      };
       return {
         foam,
+        parseCache,
+        cachedParser,
         ambiguousPicker,
         missingNoteCreator,
         provideCompletion: createCompletionProvider({
           workspace: foam.workspace,
           graph: foam.graph,
           tags: foam.tags,
-          parser: foam.services.parser,
+          parser: cachedParser,
           getOpenDocumentText: uri => getOpenDocument(uri)?.getText(),
           getOptions: () => ({
             labelStyle: Config.getCompletionLabel(),
@@ -242,7 +285,7 @@ export default async function liveEditor(
         }),
         provideHover: createHoverProvider({
           workspace: foam.workspace,
-          parser: foam.services.parser,
+          parser: cachedParser,
           isHoverEnabled: () => Config.getLinksHoverEnable(),
           readMarkdown: (uri, maxBytes) =>
             readBoundedMarkdown(uri, foam.workspace.roots, maxBytes),
@@ -253,7 +296,7 @@ export default async function liveEditor(
         }),
         openLink: createLinkNavigator({
           workspace: foam.workspace,
-          parser: foam.services.parser,
+          parser: cachedParser,
           getOpenDocumentText: uri => getOpenDocument(uri)?.getText(),
           exists,
           openUri: async (uri, range) => {
@@ -352,7 +395,7 @@ export default async function liveEditor(
       });
     },
     async (document, position, session) => {
-      const { foam, openLink, ambiguousPicker, missingNoteCreator } =
+      const { cachedParser, openLink, ambiguousPicker, missingNoteCreator } =
         await getResolverState();
       const capturedVersion = document.version;
       const capturedUri = fromVsCodeUri(document.uri);
@@ -387,7 +430,7 @@ export default async function liveEditor(
                 if (document.isClosed || document.version !== capturedVersion) {
                   return false;
                 }
-                const parsed = foam.services.parser.parse(
+                const parsed = cachedParser.parse(
                   capturedUri,
                   document.getText()
                 );
@@ -491,7 +534,13 @@ export default async function liveEditor(
   );
 
   context.subscriptions.push(
+    vscode.workspace.onDidCloseTextDocument?.(document => {
+      void resolverState?.then(state => {
+        state.parseCache.delete(fromVsCodeUri(document.uri).toString());
+      });
+    }) ?? new vscode.Disposable(() => {}),
     new vscode.Disposable(() => {
+      void resolverState?.then(state => state.parseCache.clear());
       activeAmbiguousPicker?.dispose();
       activeMissingNoteCreator?.dispose();
       revealCoordinator.dispose();

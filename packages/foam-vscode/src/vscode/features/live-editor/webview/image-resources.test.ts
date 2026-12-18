@@ -170,3 +170,116 @@ test('propagates RPC failure and does not create a URL', async () => {
     client.dispose();
   });
 });
+
+test('deduplicates concurrent and repeated image loads across release/mode toggles', async () => {
+  await withBlobUrls(async (created, revoked) => {
+    let calls = 0;
+    let resolvePending!: (value: unknown) => void;
+    const client = createImageResourceClient({
+      request: () => {
+        calls++;
+        return new Promise(resolve => {
+          resolvePending = resolve;
+        });
+      },
+    });
+
+    const firstPromise = client.load('shared.png');
+    const secondPromise = client.load('shared.png');
+    expect(calls).toBe(1);
+
+    resolvePending({ mime: 'image/png', base64: png.toString('base64') });
+    const [first, second] = await Promise.all([firstPromise, secondPromise]);
+
+    expect(first.url).toBe('blob:foam-test-1');
+    expect(second.url).toBe('blob:foam-test-1');
+    expect(created).toHaveLength(1);
+
+    first.release();
+    second.release();
+    expect(revoked).toEqual([]);
+
+    const reopened = await client.load('shared.png');
+    expect(calls).toBe(1);
+    expect(reopened.url).toBe('blob:foam-test-1');
+    reopened.release();
+
+    client.dispose();
+    expect(revoked).toEqual(['blob:foam-test-1']);
+  });
+});
+
+test('evicts least-recently-used unreferenced image URLs when exceeding maxEntries', async () => {
+  await withBlobUrls(async (_created, revoked) => {
+    let calls = 0;
+    const client = createImageResourceClient(
+      {
+        request: () => {
+          calls++;
+          return Promise.resolve({
+            mime: 'image/png',
+            base64: png.toString('base64'),
+          });
+        },
+      },
+      2
+    );
+
+    const a = await client.load('a.png');
+    const b = await client.load('b.png');
+    a.release();
+    b.release();
+
+    // Refresh 'a.png' so 'b.png' becomes LRU
+    const aAgain = await client.load('a.png');
+    aAgain.release();
+    expect(calls).toBe(2);
+
+    const c = await client.load('c.png');
+    c.release();
+    expect(calls).toBe(3);
+    expect(revoked).toEqual(['blob:foam-test-2']);
+
+    // 'a.png' is still cached, while 'b.png' must re-fetch
+    const aCached = await client.load('a.png');
+    aCached.release();
+    expect(calls).toBe(3);
+
+    const bRefetched = await client.load('b.png');
+    bRefetched.release();
+    expect(calls).toBe(4);
+    expect(revoked).toEqual(['blob:foam-test-2', 'blob:foam-test-3']);
+
+    client.dispose();
+  });
+});
+
+test('does not cache failed image loads and retries on subsequent load', async () => {
+  await withBlobUrls(async (created, revoked) => {
+    let calls = 0;
+    const client = createImageResourceClient({
+      request: () => {
+        calls++;
+        if (calls === 1) {
+          return Promise.reject({ code: 'NOT_FOUND', message: 'missing' });
+        }
+        return Promise.resolve({
+          mime: 'image/png',
+          base64: png.toString('base64'),
+        });
+      },
+    });
+
+    await expect(client.load('flaky.png')).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
+    expect(created).toHaveLength(0);
+
+    const handle = await client.load('flaky.png');
+    expect(calls).toBe(2);
+    expect(handle.url).toBe('blob:foam-test-1');
+    handle.release();
+    client.dispose();
+    expect(revoked).toEqual(['blob:foam-test-1']);
+  });
+});

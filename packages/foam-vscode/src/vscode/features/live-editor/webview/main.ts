@@ -1,3 +1,8 @@
+import type {
+  DocumentRevision,
+  TextPosition,
+  TextRange,
+} from '../shared/protocol';
 import { sameRevision } from '../shared/text-changes';
 import { createWebviewSync, remoteTransaction } from './document-sync';
 import type { Draft } from './document-sync';
@@ -165,42 +170,144 @@ function createEditorMenu(
   return container;
 }
 
-const container = document.getElementById('editor');
-if (!container) {
-  throw new Error('Foam Live Editor container is missing.');
+export function createLinkOpenRequester(options: {
+  isDisposed(): boolean;
+  getCurrentRevision(): DocumentRevision | undefined;
+  waitForSyncedRevision(
+    signal: AbortSignal
+  ): Promise<DocumentRevision | undefined>;
+  sendLinkOpen(
+    revision: DocumentRevision,
+    position: TextPosition
+  ): Promise<unknown>;
+}) {
+  let activeAbort: AbortController | undefined;
+  return async (position: TextPosition): Promise<void> => {
+    if (options.isDisposed()) {
+      return;
+    }
+    activeAbort?.abort();
+    const controller = new AbortController();
+    activeAbort = controller;
+    const revision =
+      options.getCurrentRevision() ??
+      (await options.waitForSyncedRevision(controller.signal));
+    if (
+      controller.signal.aborted ||
+      activeAbort !== controller ||
+      options.isDisposed() ||
+      !revision
+    ) {
+      return;
+    }
+    activeAbort = undefined;
+    await options.sendLinkOpen(revision, position);
+  };
 }
 
-const status = document.createElement('p');
-status.className = 'sync-status';
-status.setAttribute('role', 'status');
-status.hidden = true;
-container.before(status);
+export function createRevealBuffer(options: {
+  isDisposed(): boolean;
+  getCurrentRevision(): DocumentRevision | undefined;
+  applyReveal(range: TextRange): void;
+}) {
+  let pending: { revision: DocumentRevision; range: TextRange } | undefined;
 
-const sessionId = container.dataset.sessionId;
-if (!sessionId) {
-  status.textContent = 'Error. The editor session is missing.';
-  status.hidden = false;
-} else {
+  function tryApply(entry: {
+    revision: DocumentRevision;
+    range: TextRange;
+  }): boolean {
+    if (options.isDisposed()) {
+      pending = undefined;
+      return false;
+    }
+    const current = options.getCurrentRevision();
+    if (!current) {
+      return false;
+    }
+    if (sameRevision(entry.revision, current)) {
+      options.applyReveal(entry.range);
+    }
+    return true;
+  }
+
+  return {
+    handleReveal(payload: {
+      revision: DocumentRevision;
+      range: TextRange;
+    }): void {
+      if (options.isDisposed()) {
+        pending = undefined;
+        return;
+      }
+      if (!options.getCurrentRevision()) {
+        pending = payload;
+        return;
+      }
+      pending = undefined;
+      tryApply(payload);
+    },
+    flush(): void {
+      if (!pending) {
+        return;
+      }
+      const next = pending;
+      if (tryApply(next)) {
+        pending = undefined;
+      }
+    },
+    clear(): void {
+      pending = undefined;
+    },
+  };
+}
+
+function bootstrap() {
+  const container = document.getElementById('editor');
+  if (!container) {
+    throw new Error('Foam Live Editor container is missing.');
+  }
+
+  const status = document.createElement('p');
+  status.className = 'sync-status';
+  status.setAttribute('role', 'status');
+  status.hidden = true;
+  container.before(status);
+
+  const sessionId = container.dataset.sessionId;
+  if (!sessionId) {
+    status.textContent = 'Error. The editor session is missing.';
+    status.hidden = false;
+    return;
+  }
   const vscode = acquireVsCodeApi();
   const draft = readDraft(vscode.getState());
   const controls = new AbortController();
   const listen = { signal: controls.signal };
   let disposed = false;
   const embedSubscriptions = new Map<string, () => void>();
+  const revealBuffer = createRevealBuffer({
+    isDisposed: () => disposed,
+    getCurrentRevision: () => sync.currentRevision,
+    applyReveal: range => {
+      editor.revealRange(range);
+    },
+  });
+  const requestLinkOpen = createLinkOpenRequester({
+    isDisposed: () => disposed,
+    getCurrentRevision: () => sync.currentRevision,
+    waitForSyncedRevision: signal => sync.waitForSyncedRevision(signal),
+    sendLinkOpen: (revision, position) =>
+      rpc.request('link.open', { revision, position }).catch(error => {
+        console.warn('[foam.live-editor] link.open failed', error);
+      }),
+  });
   const rpc = createRpcClient(sessionId, vscode, event => {
     if (event.event === 'document.changed') {
       sync.receivePatch(event.payload);
     } else if (event.event === 'document.status') {
       sync.receiveStatus(event.payload.revision, event.payload.status);
     } else if (event.event === 'editor.reveal') {
-      const current = sync.currentRevision;
-      if (
-        !disposed &&
-        current &&
-        sameRevision(event.payload.revision, current)
-      ) {
-        editor.revealRange(event.payload.range);
-      }
+      revealBuffer.handleReveal(event.payload);
     } else {
       for (const id of event.payload.ids ?? embedSubscriptions.keys()) {
         embedSubscriptions.get(id)?.();
@@ -236,12 +343,7 @@ if (!sessionId) {
       };
     },
     position => {
-      const revision = sync.currentRevision;
-      if (!disposed && revision) {
-        void rpc.request('link.open', { revision, position }).catch(error => {
-          console.warn('[foam.live-editor] link.open failed', error);
-        });
-      }
+      void requestLinkOpen(position);
     },
     async (position, doc, signal) => {
       if (disposed || signal.aborted) {
@@ -463,6 +565,7 @@ if (!sessionId) {
   window.addEventListener(
     'unload',
     () => {
+      revealBuffer.clear();
       controls.abort();
       sync.dispose();
       editor.view.destroy();
@@ -475,7 +578,17 @@ if (!sessionId) {
   );
 
   rpc.request('session.ready', {}).then(
-    snapshot => sync.initialize(snapshot, draft),
-    (error: unknown) => sync.failHandshake(error, draft)
+    snapshot => {
+      sync.initialize(snapshot, draft);
+      revealBuffer.flush();
+    },
+    (error: unknown) => {
+      revealBuffer.clear();
+      sync.failHandshake(error, draft);
+    }
   );
+}
+
+if (typeof document !== 'undefined' && document.getElementById('editor')) {
+  bootstrap();
 }

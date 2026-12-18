@@ -82,6 +82,15 @@ test('inserts media wikilinks via autocomplete without opening, then opens image
   // 3. Return to source, insert audio link via autocomplete, then click to open foam.mediaViewer
   await vscode.page.locator('.tab', { hasText: 'p05-media-source.md' }).click();
   const sourceFrame2 = await vscode.webview('.foam-live-preview');
+  await expect
+    .poll(
+      () => sourceFrame2.locator('.cm-content').getAttribute('contenteditable'),
+      { timeout: 10_000 }
+    )
+    .toBe('true');
+  await expect
+    .poll(() => sourceFrame2.locator('.cm-line').count(), { timeout: 5000 })
+    .toBeGreaterThanOrEqual(4);
   await sourceFrame2.locator('.cm-line').last().click();
   await vscode.page.keyboard.press('Enter');
   await vscode.page.keyboard.type('[[p05-media-audio');
