@@ -129,7 +129,9 @@ test('responsive widget layout holds at narrow, medium, and wide editor widths',
     .poll(() => frame.locator('.foam-math-display').count(), { timeout: 15000 })
     .toBe(3);
   await expect
-    .poll(() => frame.locator('.foam-mermaid svg').count(), { timeout: 15000 })
+    .poll(() => frame.locator('.foam-mermaid-diagram svg').count(), {
+      timeout: 15000,
+    })
     .toBe(2);
   await expect
     .poll(() => frame.locator('.foam-note-embed').count(), { timeout: 15000 })

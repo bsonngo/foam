@@ -6,6 +6,7 @@ import type { EditorState } from '@codemirror/state';
 import { Decoration } from '@codemirror/view';
 import katex from 'katex';
 import type { MarkdownNode, PreviewDecorations } from './decorations';
+import { CODE_ICON_PATH, createSvgIcon } from './icons';
 
 type MarkdownConfig = NonNullable<
   NonNullable<Parameters<typeof markdown>[0]>['extensions']
@@ -243,7 +244,9 @@ export class MathWidget extends WidgetType {
       const sourceButton = view.dom.ownerDocument.createElement('button');
       sourceButton.type = 'button';
       sourceButton.className = 'foam-math-source-button';
-      sourceButton.textContent = '</>';
+      sourceButton.append(
+        createSvgIcon(view.dom.ownerDocument, CODE_ICON_PATH)
+      );
       sourceButton.title = 'Show Syntax';
       sourceButton.setAttribute('aria-label', 'Show Syntax');
       sourceButton.addEventListener('mousedown', event => {

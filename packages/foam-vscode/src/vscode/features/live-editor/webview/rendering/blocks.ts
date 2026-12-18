@@ -1,6 +1,7 @@
 import { Decoration } from '@codemirror/view';
 import { readTaskCheckbox } from './checkboxes';
 import type { MarkdownNode, PreviewDecorations } from './decorations';
+import { codeLanguageLabel } from './languages';
 
 const codeLine = Decoration.line({ attributes: { class: 'foam-code-line' } });
 const codeStart = Decoration.line({ attributes: { class: 'foam-code-start' } });
@@ -51,7 +52,7 @@ export function decorateBlock(
             Decoration.line({
               attributes: {
                 class: 'foam-code-badge',
-                'data-foam-code-language': language,
+                'data-foam-code-language': codeLanguageLabel(language),
               },
             }).range(doc.lineAt(node.from).from)
           );

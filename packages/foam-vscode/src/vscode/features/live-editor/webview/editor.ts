@@ -65,6 +65,7 @@ import type {
   NoteEmbedLoader,
   NoteEmbedSubscription,
 } from './rendering/note-embed';
+import { tagSyntax } from './rendering/tags';
 
 const setRevealHighlight = StateEffect.define<TextRange | null>();
 
@@ -132,10 +133,23 @@ const highlightStyle = HighlightStyle.define([
   { tag: tags.strong, fontWeight: 'bold' },
   { tag: tags.strikethrough, textDecoration: 'line-through' },
   {
-    tag: [tags.keyword, tags.atom, tags.tagName],
+    tag: [
+      tags.keyword,
+      tags.controlKeyword,
+      tags.definitionKeyword,
+      tags.moduleKeyword,
+      tags.modifier,
+      tags.atom,
+      tags.tagName,
+    ],
     color: 'var(--foam-token-keyword)',
   },
+  { tag: tags.self, color: 'var(--foam-token-keyword)' },
   { tag: tags.operator, color: 'var(--foam-token-operator, inherit)' },
+  {
+    tag: [tags.punctuation, tags.bracket],
+    color: 'var(--foam-token-punctuation, inherit)',
+  },
   {
     tag: tags.bool,
     color: 'var(--foam-token-boolean, var(--foam-token-keyword))',
@@ -144,15 +158,23 @@ const highlightStyle = HighlightStyle.define([
     tag: [tags.literal, tags.inserted],
     color: 'var(--foam-token-literal)',
   },
-  { tag: tags.number, color: 'var(--foam-token-number)' },
+  { tag: [tags.number, tags.unit], color: 'var(--foam-token-number)' },
   {
     tag: [tags.typeName, tags.className, tags.namespace],
     color: 'var(--foam-token-type)',
   },
   {
-    tag: [tags.string, tags.deleted, tags.regexp, tags.escape],
+    tag: [
+      tags.string,
+      tags.special(tags.string),
+      tags.attributeValue,
+      tags.deleted,
+      tags.regexp,
+      tags.escape,
+    ],
     color: 'var(--foam-token-string)',
   },
+  { tag: tags.color, color: 'var(--foam-token-literal)' },
   {
     tag: tags.variableName,
     color: 'var(--foam-token-variable, inherit)',
@@ -323,7 +345,13 @@ const webviewDragSelection = ViewPlugin.define(view => {
 export const previewMode = [
   markdown({
     ...markdownConfig,
-    extensions: [wikilinkSyntax, mediaEmbedSyntax, mathSyntax, noteEmbedSyntax],
+    extensions: [
+      wikilinkSyntax,
+      tagSyntax,
+      mediaEmbedSyntax,
+      mathSyntax,
+      noteEmbedSyntax,
+    ],
   }),
   dragSelectionExtension,
   imageSyntax,

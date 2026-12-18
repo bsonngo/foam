@@ -1,6 +1,7 @@
 import { WidgetType } from '@codemirror/view';
 import type { EditorView } from '@codemirror/view';
 import type { ImageResourceHandle } from '../image-resources';
+import { CODE_ICON_PATH, createSvgIcon, ZOOM_ICON_PATH } from './icons';
 import { showImageSyntax } from './image-syntax';
 
 function iconButton(label: string, shape: string): HTMLButtonElement {
@@ -8,21 +9,7 @@ function iconButton(label: string, shape: string): HTMLButtonElement {
   button.type = 'button';
   button.title = label;
   button.setAttribute('aria-label', label);
-  const ns = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('viewBox', '0 0 16 16');
-  svg.setAttribute('width', '16');
-  svg.setAttribute('height', '16');
-  svg.setAttribute('aria-hidden', 'true');
-  const path = document.createElementNS(ns, 'path');
-  path.setAttribute('d', shape);
-  path.setAttribute('fill', 'none');
-  path.setAttribute('stroke', 'currentColor');
-  path.setAttribute('stroke-width', '1.5');
-  path.setAttribute('stroke-linecap', 'round');
-  path.setAttribute('stroke-linejoin', 'round');
-  svg.append(path);
-  button.append(svg);
+  button.append(createSvgIcon(document, shape, '0 0 16 16', 16));
   return button;
 }
 
@@ -157,10 +144,7 @@ export function imageWidgetType(images: ImageLoader, block = false) {
         if (!view || this.from === undefined || this.to === undefined) return;
         const controls = document.createElement('span');
         controls.className = 'foam-image-toolbar';
-        const zoom = iconButton(
-          'Zoom image',
-          'M11 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0m-1 3 4 4'
-        );
+        const zoom = iconButton('Zoom image', ZOOM_ICON_PATH);
         zoom.addEventListener('click', () => {
           if (closeZoom) return;
           const overlay = document.createElement('div');
@@ -195,10 +179,7 @@ export function imageWidgetType(images: ImageLoader, block = false) {
           closeZoom = dismiss;
           close.focus();
         });
-        const syntax = iconButton(
-          'Show Syntax',
-          'M5 5 2 8l3 3m6-6 3 3-3 3M9 3 7 13'
-        );
+        const syntax = iconButton('Show Syntax', CODE_ICON_PATH);
         syntax.addEventListener('click', revealSource);
         controls.append(zoom, syntax);
         media.append(controls);

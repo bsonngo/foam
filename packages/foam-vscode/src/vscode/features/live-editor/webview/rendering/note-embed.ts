@@ -9,6 +9,7 @@ import type {
   NoteEmbedStatus,
 } from '../../shared/protocol';
 import { isDragSelecting } from './drag-selection';
+import { createSvgIcon, EXTERNAL_LINK_ICON_PATH } from './icons';
 import { mediaKind } from './media';
 import { renderSafeMarkdown } from './safe-markdown';
 
@@ -135,7 +136,7 @@ class NoteEmbedWidget extends WidgetType {
     title.textContent = 'Note preview';
     const button = doc.createElement('button');
     button.type = 'button';
-    button.textContent = '↗';
+    button.append(createSvgIcon(doc, EXTERNAL_LINK_ICON_PATH));
     button.title = 'Open target note';
     button.setAttribute('aria-label', button.title);
     const showTitle = !this.destination.split('|', 1)[0].includes('#');

@@ -3,6 +3,7 @@ import type { EditorState } from '@codemirror/state';
 import { WidgetType } from '@codemirror/view';
 import type { EditorView } from '@codemirror/view';
 import type { MarkdownNode } from './decorations';
+import { CODE_ICON_PATH, createSvgIcon } from './icons';
 
 export const MAX_MERMAID_SOURCE_LENGTH = 16384;
 
@@ -907,7 +908,7 @@ export class MermaidWidget extends WidgetType {
       };
       sourceButton.type = 'button';
       sourceButton.className = 'foam-mermaid-source-button';
-      sourceButton.textContent = '</>';
+      sourceButton.append(createSvgIcon(doc, CODE_ICON_PATH));
       sourceButton.title = 'Show Syntax';
       sourceButton.setAttribute('aria-label', 'Show Syntax');
       sourceButton.addEventListener('mousedown', event => {

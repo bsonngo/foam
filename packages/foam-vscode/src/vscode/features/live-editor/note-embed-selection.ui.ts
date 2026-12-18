@@ -191,7 +191,9 @@ test('reverse drag across tall scrollable mixed widgets reaches top without scro
     .poll(() => frame.locator('.foam-math-display').count(), { timeout: 15000 })
     .toBe(1);
   await expect
-    .poll(() => frame.locator('.foam-mermaid svg').count(), { timeout: 15000 })
+    .poll(() => frame.locator('.foam-mermaid-diagram svg').count(), {
+      timeout: 15000,
+    })
     .toBe(1);
   await expect
     .poll(() => frame.locator('.foam-note-embed').count(), { timeout: 15000 })

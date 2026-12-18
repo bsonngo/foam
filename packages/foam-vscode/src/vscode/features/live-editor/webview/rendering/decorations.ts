@@ -11,6 +11,7 @@ import { isImageSyntaxShown } from './image-syntax';
 import { decorateLink } from './links';
 import { decorateMath } from './math';
 import { isInsideBlockMath } from './math-blocks';
+import { decorateTag } from './tags';
 
 export interface Span {
   from: number;
@@ -203,6 +204,7 @@ export function previewDecorations(
           }
         }
         decorateInline(node, decorations);
+        decorateTag(node, decorations);
         decorateBlock(node, decorations);
       },
       leave(node) {

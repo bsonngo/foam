@@ -24,13 +24,17 @@ test('blocks Mermaid directive and frontmatter security overrides in the real we
   await vscode.page.getByRole('option', { name: /Foam Live Preview/ }).click();
 
   const frame = await vscode.webview('.foam-live-preview');
-  await expect.poll(() => frame.locator('.foam-mermaid svg').count()).toBe(1);
-  const result = await frame.locator('.foam-mermaid svg').evaluate(svg => ({
-    foreignObjects: svg.querySelectorAll('foreignObject').length,
-    styles: Array.from(svg.querySelectorAll('style')).map(
-      style => style.textContent ?? ''
-    ),
-  }));
+  await expect
+    .poll(() => frame.locator('.foam-mermaid-diagram svg').count())
+    .toBe(1);
+  const result = await frame
+    .locator('.foam-mermaid-diagram svg')
+    .evaluate(svg => ({
+      foreignObjects: svg.querySelectorAll('foreignObject').length,
+      styles: Array.from(svg.querySelectorAll('style')).map(
+        style => style.textContent ?? ''
+      ),
+    }));
 
   expect(result.foreignObjects).toBe(0);
   expect(result.styles.join('\n')).not.toMatch(/(^|[{}])\s*body\s*\{/i);

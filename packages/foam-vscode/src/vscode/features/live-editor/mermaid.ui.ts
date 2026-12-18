@@ -30,7 +30,7 @@ test('maps visual lines below valid and invalid Mermaid blocks to their Markdown
   await vscode.page.getByRole('option', { name: /Foam Live Preview/ }).click();
 
   const frame = await vscode.webview('.foam-live-preview');
-  await frame.locator('.foam-mermaid svg').waitFor();
+  await frame.locator('.foam-mermaid-diagram svg').waitFor();
   await frame.locator('.foam-mermaid-error').waitFor();
 
   for (const text of ['After valid diagram', 'After invalid diagram']) {

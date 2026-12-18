@@ -346,7 +346,7 @@ test('styles fenced lines and shows the language badge on the opening fence', ()
     ranges
       .filter(range => range.language)
       .map(({ from, language }) => [from, language]),
-    [[0, 'ts']]
+    [[0, 'TypeScript']]
   );
   deepEqual(markedText(state, 'foam-strong'), []);
   deepEqual(hiddenMarkers(state), ['```', 'ts', '````']);
@@ -945,7 +945,7 @@ test('renders the language identifier alone and leaves the fence info editable',
     renderedRanges(state)
       .filter(range => range.language)
       .map(range => range.language),
-    ['typescript']
+    ['TypeScript']
   );
   deepEqual(hiddenMarkers(state), ['~~~', 'typescript metadata', '~~~']);
   equal(
