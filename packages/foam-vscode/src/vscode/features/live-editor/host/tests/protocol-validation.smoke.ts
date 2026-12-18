@@ -701,3 +701,41 @@ test('link.open validates revision, position and narrow status outcomes', () => 
     );
   }
 });
+
+test('editor.reveal validates revision and range in host-to-webview direction only', () => {
+  const revealEvent = {
+    ...envelope,
+    type: 'event',
+    event: 'editor.reveal',
+    payload: {
+      revision: base,
+      range: {
+        start: { line: 3, character: 0 },
+        end: { line: 3, character: 12 },
+      },
+    },
+  };
+  equal(isHostToWebviewMessage(revealEvent), true);
+  equal(isWebviewToHostMessage(revealEvent), false);
+
+  for (const payload of [
+    {},
+    { revision: base },
+    { range: revealEvent.payload.range },
+    { revision: { ...base, version: -1 }, range: revealEvent.payload.range },
+    {
+      revision: base,
+      range: {
+        start: { line: 5, character: 0 },
+        end: { line: 2, character: 0 },
+      },
+    },
+    {
+      revision: base,
+      range: revealEvent.payload.range,
+      uri: 'file:///workspace/note.md',
+    },
+  ]) {
+    equal(isHostToWebviewMessage({ ...revealEvent, payload }), false);
+  }
+});

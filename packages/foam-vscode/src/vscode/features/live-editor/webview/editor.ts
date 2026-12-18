@@ -8,9 +8,16 @@ import {
   HighlightStyle,
   syntaxHighlighting,
 } from '@codemirror/language';
-import { Compartment, EditorState, Prec } from '@codemirror/state';
-import type { ChangeSet, Text } from '@codemirror/state';
 import {
+  Compartment,
+  EditorState,
+  Prec,
+  StateEffect,
+  StateField,
+} from '@codemirror/state';
+import type { ChangeSet, Range as CmRange, Text } from '@codemirror/state';
+import {
+  Decoration,
   EditorView,
   highlightActiveLine,
   highlightActiveLineGutter,
@@ -18,12 +25,15 @@ import {
   lineNumbers,
   ViewPlugin,
 } from '@codemirror/view';
-import type { EditorViewConfig } from '@codemirror/view';
+import type { DecorationSet, EditorViewConfig } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
-import type { TextPosition } from '../shared/protocol';
+import type { TextPosition, TextRange } from '../shared/protocol';
 import { createEditorHistory, isLocalChange } from './document-sync';
 import { createLivePreview, livePreview } from './rendering';
-import { dragSelectionExtension } from './rendering/drag-selection';
+import {
+  dragSelectionExtension,
+  isDragSelecting,
+} from './rendering/drag-selection';
 import { blockImages } from './rendering/block-images';
 import { imageSyntax, imageSyntaxInteraction } from './rendering/image-syntax';
 import type { ImageLoader } from './rendering/image-widget';
@@ -44,6 +54,48 @@ import type {
   NoteEmbedLoader,
   NoteEmbedSubscription,
 } from './rendering/note-embed';
+
+const setRevealHighlight = StateEffect.define<TextRange | null>();
+
+const revealHighlightMark = Decoration.mark({ class: 'foam-reveal-highlight' });
+
+function buildRevealDecorations(doc: Text, range: TextRange): DecorationSet {
+  if (doc.lines === 0) {
+    return Decoration.none;
+  }
+  const startLine = Math.max(1, Math.min(range.start.line + 1, doc.lines));
+  const rawEndLine =
+    range.end.character === 0 && range.end.line > range.start.line
+      ? range.end.line
+      : range.end.line + 1;
+  const endLine = Math.max(startLine, Math.min(rawEndLine, doc.lines));
+  const marks: CmRange<Decoration>[] = [];
+  for (let lineNo = startLine; lineNo <= endLine; lineNo++) {
+    const line = doc.line(lineNo);
+    if (line.text.trim().length > 0 && line.from < line.to) {
+      marks.push(revealHighlightMark.range(line.from, line.to));
+    }
+  }
+  return Decoration.set(marks);
+}
+
+const revealHighlightField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(value, tr) {
+    for (const effect of tr.effects) {
+      if (effect.is(setRevealHighlight)) {
+        return effect.value
+          ? buildRevealDecorations(tr.state.doc, effect.value)
+          : Decoration.none;
+      }
+    }
+    if (tr.docChanged || tr.selection) {
+      return Decoration.none;
+    }
+    return value;
+  },
+  provide: field => EditorView.decorations.from(field),
+});
 
 const editorTheme = EditorView.theme({
   '&': {
@@ -371,6 +423,7 @@ export function createEditor(
       editorKeymap(onSave),
       EditorView.lineWrapping,
       webviewDragSelection,
+      revealHighlightField,
       ...(openLink ? [linkNavigationExtension(openLink)] : []),
       editorTheme,
       syntaxHighlighting(highlightStyle),
@@ -411,6 +464,28 @@ export function createEditor(
       if (view.state.readOnly === editable) {
         view.dispatch({ effects: editing.reconfigure(editability(editable)) });
       }
+    },
+    revealRange(range: TextRange): boolean {
+      if (isDragSelecting(view.state)) {
+        return false;
+      }
+      const lineNumber = Math.max(
+        1,
+        Math.min(range.start.line + 1, view.state.doc.lines)
+      );
+      const line = view.state.doc.line(lineNumber);
+      const character = Math.max(
+        0,
+        Math.min(range.start.character, line.length)
+      );
+      const offset = line.from + character;
+      view.dispatch({
+        effects: [
+          setRevealHighlight.of(range),
+          EditorView.scrollIntoView(offset, { y: 'center' }),
+        ],
+      });
+      return true;
     },
   };
 }

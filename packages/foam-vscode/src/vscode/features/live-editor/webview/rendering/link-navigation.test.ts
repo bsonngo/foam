@@ -609,3 +609,201 @@ describe('link navigation webview interaction (P05-S1a)', () => {
     });
   });
 });
+
+describe('editor reveal and fragment link interaction (P05-S1b-A)', () => {
+  it('applies per-line transient section highlight without exposing raw syntax, mutating doc, or moving selection, and clears on edit/selection', () => {
+    withDom((_win, parent) => {
+      let localChanges = 0;
+      const doc = [
+        '# Top',
+        '',
+        '## Target Heading',
+        '',
+        'Paragraph line.',
+        '- List item',
+        '',
+        '### Nested Sub',
+        '',
+        'Nested body.',
+        '',
+        '## Next Sibling',
+        '',
+        'Sibling body.',
+      ].join('\n');
+      const editor = createEditor(
+        parent,
+        doc,
+        () => {
+          localChanges++;
+        },
+        async () => {}
+      );
+
+      // Reveal full section (lines 2..11, exclusive of line 11 '## Next Sibling')
+      const revealed = editor.revealRange({
+        start: { line: 2, character: 0 },
+        end: { line: 11, character: 0 },
+      });
+
+      expect(revealed).toBe(true);
+      expect(localChanges).toBe(0);
+      expect(editor.view.state.doc.toString()).toBe(doc);
+      // Selection stays at 0 so raw '## Target Heading' syntax is NOT exposed
+      expect(editor.view.state.selection.main.anchor).toBe(0);
+
+      const highlightedTexts = Array.from(
+        parent.querySelectorAll('.foam-reveal-highlight')
+      ).map(el => el.textContent);
+      expect(highlightedTexts.length).toBeGreaterThanOrEqual(5);
+      const joined = highlightedTexts.join('\n');
+      expect(joined).toContain('Target Heading');
+      expect(joined).toContain('Paragraph line.');
+      expect(joined).toContain('List item');
+      expect(joined).toContain('Nested Sub');
+      expect(joined).toContain('Nested body.');
+      // Raw heading markers must NOT be exposed and sibling must NOT be highlighted
+      expect(joined).not.toContain('Next Sibling');
+      expect(joined).not.toContain('Sibling body.');
+      // Blank lines must NOT be highlighted
+      expect(highlightedTexts.every(t => (t ?? '').trim().length > 0)).toBe(
+        true
+      );
+
+      // Subsequent user selection clears the transient highlight
+      editor.view.dispatch({ selection: { anchor: 1 } });
+      expect(parent.querySelectorAll('.foam-reveal-highlight').length).toBe(0);
+      expect(localChanges).toBe(0);
+
+      // Re-reveal then edit clears highlight
+      editor.revealRange({
+        start: { line: 2, character: 0 },
+        end: { line: 11, character: 0 },
+      });
+      expect(
+        parent.querySelectorAll('.foam-reveal-highlight').length
+      ).toBeGreaterThan(0);
+      editor.view.dispatch({ changes: { from: 0, to: 0, insert: ' ' } });
+      expect(parent.querySelectorAll('.foam-reveal-highlight').length).toBe(0);
+
+      editor.view.destroy();
+    });
+  });
+
+  it('skips reveal while drag-selection is active', () => {
+    withDom((win, parent) => {
+      const doc = '# Top\n\n## Target Heading\n\nBody';
+      const editor = createEditor(
+        parent,
+        doc,
+        () => {},
+        async () => {}
+      );
+
+      const pointerDown = new win.MouseEvent('pointerdown', {
+        bubbles: true,
+        button: 0,
+        clientX: 10,
+        clientY: 10,
+      });
+      Object.assign(pointerDown, {
+        isPrimary: true,
+        pointerType: 'mouse',
+        pointerId: 1,
+      });
+      editor.view.contentDOM.dispatchEvent(pointerDown as unknown as Event);
+
+      const pointerMove = new win.MouseEvent('pointermove', {
+        bubbles: true,
+        buttons: 1,
+        clientX: 40,
+        clientY: 20,
+      });
+      Object.assign(pointerMove, {
+        isPrimary: true,
+        pointerType: 'mouse',
+        pointerId: 1,
+      });
+      win.document.dispatchEvent(pointerMove);
+
+      const revealed = editor.revealRange({
+        start: { line: 2, character: 0 },
+        end: { line: 2, character: 17 },
+      });
+
+      expect(revealed).toBe(false);
+      expect(editor.view.state.selection.main.anchor).toBe(0);
+
+      const pointerUp = new win.MouseEvent('pointerup', {
+        bubbles: true,
+        button: 0,
+      });
+      Object.assign(pointerUp, {
+        isPrimary: true,
+        pointerType: 'mouse',
+        pointerId: 1,
+      });
+      win.document.dispatchEvent(pointerUp);
+
+      editor.view.destroy();
+    });
+  });
+
+  it('navigates heading and block fragment links on single-click in Live Preview and Ctrl+Click in Source Mode', () => {
+    withDom((win, parent) => {
+      const opened: TextPosition[] = [];
+      const doc =
+        'See [[target#Heading]] [[#Local]] [[target#^blk1]] [Sec](target.md#heading)';
+      const editor = createEditor(
+        parent,
+        doc,
+        () => {},
+        async () => {},
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        position => opened.push(position)
+      );
+
+      const wikilinks = Array.from(parent.querySelectorAll('.foam-wikilink'));
+      expect(wikilinks.length).toBe(3);
+
+      const offsets = [
+        doc.indexOf('target#Heading'),
+        doc.indexOf('#Local'),
+        doc.indexOf('target#^blk1'),
+      ];
+      wikilinks.forEach((el, i) => {
+        const restore = mockPosAtCoords(editor.view, offsets[i]);
+        dispatchPointerClick(win, el, {});
+        restore();
+      });
+
+      const mdLink = parent.querySelector('.foam-link')!;
+      const mdOffset = doc.indexOf('Sec');
+      const restoreMd = mockPosAtCoords(editor.view, mdOffset);
+      dispatchPointerClick(win, mdLink, {});
+      restoreMd();
+
+      // Source Mode Ctrl+Click on [[target#^blk1]]
+      editor.setLivePreview(false, true);
+      const sourceLine = parent.querySelector('.cm-line')!;
+      const restoreSource = mockPosAtCoords(editor.view, offsets[2]);
+      dispatchPointerClick(win, sourceLine, { ctrlKey: true });
+      restoreSource();
+
+      expect(opened).toEqual([
+        { line: 0, character: offsets[0] },
+        { line: 0, character: offsets[1] },
+        { line: 0, character: offsets[2] },
+        { line: 0, character: mdOffset },
+        { line: 0, character: offsets[2] },
+      ]);
+
+      editor.view.destroy();
+    });
+  });
+});

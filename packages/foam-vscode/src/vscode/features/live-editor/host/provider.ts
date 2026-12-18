@@ -1,7 +1,12 @@
 import * as vscode from 'vscode';
 import { PROTOCOL_VERSION, RPC_CHANNEL } from '../shared/protocol';
-import type { LinkOpenStatus, TextPosition } from '../shared/protocol';
+import type {
+  LinkOpenStatus,
+  TextPosition,
+  TextRange,
+} from '../shared/protocol';
 import { createDocumentSync } from './document-sync';
+import type { RevealCoordinator, RevealSessionHandle } from './editor-reveal';
 import { createRpcRouter } from './rpc-router';
 import { getWebviewHtml } from './webview-html';
 import { resolveImageResource } from './image-resolver';
@@ -73,7 +78,8 @@ export class LivePreviewEditorProvider
     private readonly watchEmbedIndex?: (
       onChange: (uri?: URI) => void
     ) => vscode.Disposable,
-    private readonly openLink?: OpenLink
+    private readonly openLink?: OpenLink,
+    private readonly revealCoordinator?: RevealCoordinator
   ) {}
 
   resolveCustomTextEditor(
@@ -202,6 +208,37 @@ export class LivePreviewEditorProvider
       invalidation.untrack,
       this.openLink ? position => this.openLink!(document, position) : undefined
     );
+    const documentUri = fromVsCodeUri(document.uri);
+    const revealHandle: RevealSessionHandle = {
+      isReady: () => router.ready && webviewPanel.visible,
+      revealPanel: () => {
+        webviewPanel.reveal(webviewPanel.viewColumn, false);
+      },
+      sendReveal: (range: TextRange) => {
+        if (!router.ready) {
+          return false;
+        }
+        let revision;
+        try {
+          revision = session.getSnapshot().revision;
+        } catch {
+          return false;
+        }
+        void webview.postMessage({
+          type: 'event',
+          channel: RPC_CHANNEL,
+          protocol: PROTOCOL_VERSION,
+          sessionId,
+          event: 'editor.reveal',
+          payload: { revision, range },
+        });
+        return true;
+      },
+    };
+    const unregisterReveal = this.revealCoordinator?.registerSession(
+      documentUri,
+      revealHandle
+    );
     if (tracked.sessions++ === 0) {
       tracked.listeners.push(
         vscode.workspace.onDidChangeTextDocument(event => {
@@ -221,10 +258,14 @@ export class LivePreviewEditorProvider
       void router.handle(message)?.then(response => {
         if (response) {
           void webview.postMessage(response);
+          if (response.ok && response.method === 'session.ready') {
+            this.revealCoordinator?.onSessionReady(documentUri, revealHandle);
+          }
         }
       });
     });
     const panelDisposal = webviewPanel.onDidDispose(() => {
+      unregisterReveal?.();
       router.dispose();
       invalidation.dispose();
       for (const listener of embedListeners) listener?.dispose();

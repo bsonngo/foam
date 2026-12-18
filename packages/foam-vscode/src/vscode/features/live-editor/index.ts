@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { fromVsCodeUri, toVsCodeUri } from '../../utils/vsc-utils';
 import type { Foam } from '@foam/core';
 import { LivePreviewEditorProvider } from './host/provider';
+import { createRevealCoordinator } from './host/editor-reveal';
 import { createLinkNavigator } from './host/link-navigator';
 import { createNoteEmbedResolver } from './host/note-embed-resolver';
 import { readBoundedMarkdown } from './host/bounded-markdown-reader';
@@ -10,6 +11,16 @@ export default async function liveEditor(
   context: vscode.ExtensionContext,
   foamPromise: Promise<Foam>
 ) {
+  const revealCoordinator = createRevealCoordinator({
+    openInVsCode: async uri => {
+      await vscode.commands.executeCommand(
+        'vscode.openWith',
+        toVsCodeUri(uri),
+        'foam.livePreviewEditor'
+      );
+    },
+  });
+
   let resolverState:
     | Promise<{
         foam: Foam;
@@ -23,9 +34,13 @@ export default async function liveEditor(
       openLink: createLinkNavigator({
         workspace: foam.workspace,
         parser: foam.services.parser,
-        openUri: async uri => {
-          await vscode.commands.executeCommand('vscode.open', toVsCodeUri(uri));
+        getOpenDocumentText: uri => {
+          const open = vscode.workspace.textDocuments.find(document =>
+            fromVsCodeUri(document.uri).isEqual(uri)
+          );
+          return open?.getText();
         },
+        openUri: (uri, range) => revealCoordinator.openAndReveal(uri, range),
       }),
       resolve: createNoteEmbedResolver({
         workspace: foam.workspace,
@@ -104,10 +119,12 @@ export default async function liveEditor(
         document.getText(),
         position
       );
-    }
+    },
+    revealCoordinator
   );
 
   context.subscriptions.push(
+    new vscode.Disposable(() => revealCoordinator.dispose()),
     vscode.window.registerCustomEditorProvider(
       'foam.livePreviewEditor',
       provider,

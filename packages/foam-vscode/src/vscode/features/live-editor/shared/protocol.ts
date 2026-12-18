@@ -163,6 +163,7 @@ interface HostEventMap {
   'embed.invalidated': { ids: string[] | null };
   'document.changed': DocumentPatch;
   'document.status': { revision: DocumentRevision; status: DocumentStatus };
+  'editor.reveal': { revision: DocumentRevision; range: TextRange };
 }
 
 interface Envelope {

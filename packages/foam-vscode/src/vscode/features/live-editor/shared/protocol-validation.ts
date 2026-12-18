@@ -351,6 +351,15 @@ export function isHostToWebviewMessage(
         return isPatch(payload);
       case 'document.status':
         return isRevisionStatus(payload);
+      case 'editor.reveal':
+        return (
+          isRecord(payload) &&
+          Reflect.ownKeys(payload).length === 2 &&
+          Object.hasOwn(payload, 'revision') &&
+          Object.hasOwn(payload, 'range') &&
+          isRevision(payload.revision) &&
+          isRange(payload.range)
+        );
       default:
         return false;
     }

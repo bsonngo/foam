@@ -1,3 +1,4 @@
+import { sameRevision } from '../shared/text-changes';
 import { createWebviewSync, remoteTransaction } from './document-sync';
 import type { Draft } from './document-sync';
 import { createEditor } from './editor';
@@ -191,6 +192,15 @@ if (!sessionId) {
       sync.receivePatch(event.payload);
     } else if (event.event === 'document.status') {
       sync.receiveStatus(event.payload.revision, event.payload.status);
+    } else if (event.event === 'editor.reveal') {
+      const current = sync.currentRevision;
+      if (
+        !disposed &&
+        current &&
+        sameRevision(event.payload.revision, current)
+      ) {
+        editor.revealRange(event.payload.range);
+      }
     } else {
       for (const id of event.payload.ids ?? embedSubscriptions.keys()) {
         embedSubscriptions.get(id)?.();
@@ -228,7 +238,9 @@ if (!sessionId) {
     position => {
       const revision = sync.currentRevision;
       if (!disposed && revision) {
-        void rpc.request('link.open', { revision, position }).catch(() => {});
+        void rpc.request('link.open', { revision, position }).catch(error => {
+          console.warn('[foam.live-editor] link.open failed', error);
+        });
       }
     }
   );

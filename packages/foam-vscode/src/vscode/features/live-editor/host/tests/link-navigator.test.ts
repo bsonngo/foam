@@ -6,9 +6,18 @@ import {
   URI,
 } from '@foam/core';
 import type { IDataStore } from '@foam/core';
+import type { TextRange } from '../../shared/protocol';
 import { createLinkNavigator } from '../link-navigator';
 
-function setupWorkspace(files: Record<string, string>) {
+interface OpenedTarget {
+  uri: URI;
+  range?: TextRange;
+}
+
+function setupWorkspace(
+  files: Record<string, string>,
+  openDocuments: Record<string, string> = {}
+) {
   const root = URI.file('/workspace');
   const parser = createMarkdownParser();
   const dataStore: IDataStore = {
@@ -29,12 +38,16 @@ function setupWorkspace(files: Record<string, string>) {
     const uri = root.joinPath(rel);
     workspace.set(parser.parse(uri, content));
   }
-  const opened: URI[] = [];
+  const opened: OpenedTarget[] = [];
   const openLink = createLinkNavigator({
     workspace,
     parser,
-    openUri: async uri => {
-      opened.push(uri);
+    getOpenDocumentText: uri => {
+      const rel = uri.path.replace(/^\/workspace\//, '');
+      return Object.hasOwn(openDocuments, rel) ? openDocuments[rel] : undefined;
+    },
+    openUri: async (uri, range) => {
+      opened.push({ uri, range });
     },
   });
   return { root, workspace, parser, opened, openLink };
@@ -54,7 +67,8 @@ describe('link navigator (P05-S1a)', () => {
     );
 
     expect(status).toBe('opened');
-    expect(opened.map(u => u.path)).toEqual(['/workspace/target.md']);
+    expect(opened.map(o => o.uri.path)).toEqual(['/workspace/target.md']);
+    expect(opened[0].range).toBeUndefined();
   });
 
   it('resolves a [[folder/note]] identifier', async () => {
@@ -70,7 +84,7 @@ describe('link navigator (P05-S1a)', () => {
     );
 
     expect(status).toBe('opened');
-    expect(opened.map(u => u.path)).toEqual(['/workspace/sub/guide.md']);
+    expect(opened.map(o => o.uri.path)).toEqual(['/workspace/sub/guide.md']);
   });
 
   it('resolves [[note|Alias]] to its actual target even when clicking on the alias', async () => {
@@ -86,7 +100,8 @@ describe('link navigator (P05-S1a)', () => {
     );
 
     expect(status).toBe('opened');
-    expect(opened.map(u => u.path)).toEqual(['/workspace/target.md']);
+    expect(opened.map(o => o.uri.path)).toEqual(['/workspace/target.md']);
+    expect(opened[0].range).toBeUndefined();
   });
 
   it('resolves relative Markdown links from the source note directory', async () => {
@@ -109,7 +124,7 @@ describe('link navigator (P05-S1a)', () => {
         character: 35,
       })
     ).toBe('opened');
-    expect(opened.map(u => u.path)).toEqual([
+    expect(opened.map(o => o.uri.path)).toEqual([
       '/workspace/notes/sibling.md',
       '/workspace/notes/sub/deep.md',
     ]);
@@ -153,37 +168,255 @@ describe('link navigator (P05-S1a)', () => {
     expect(opened).toEqual([]);
   });
 
-  it('rejects heading and block fragments as unsupported instead of opening at top', async () => {
+  it('opens cross-note exact and slug heading references and reveals full Section.range including nested subsections and excluding next sibling', async () => {
+    const targetDoc = [
+      '# Intro',
+      '',
+      'Some text.',
+      '',
+      '## Deep Dive',
+      '',
+      'Details here.',
+      '',
+      '### Nested Sub',
+      '',
+      'Nested body.',
+      '',
+      '## Next Sibling',
+      '',
+      'Sibling body.',
+    ].join('\n');
+    const sourceDoc =
+      '[[target#Deep Dive]] [[target#deep-dive]] [Go](target.md#deep-dive) [Enc](target.md#Deep%20Dive)';
     const { root, opened, openLink } = setupWorkspace({
-      'source.md':
-        '[[target#Heading]] [[target#^blk1]] [Sec](target.md#Heading) [[#Local]]',
-      'target.md': '# Heading\n\nText ^blk1',
+      'source.md': sourceDoc,
+      'target.md': targetDoc,
     });
-    const text =
-      '[[target#Heading]] [[target#^blk1]] [Sec](target.md#Heading) [[#Local]]';
+
+    for (const needle of [
+      'target#Deep Dive',
+      'target#deep-dive',
+      'Go',
+      'Enc',
+    ]) {
+      const status = await openLink(root.joinPath('source.md'), sourceDoc, {
+        line: 0,
+        character: sourceDoc.indexOf(needle),
+      });
+      expect(status).toBe('opened');
+    }
+
+    expect(opened).toHaveLength(4);
+    for (const entry of opened) {
+      expect(entry.uri.path).toBe('/workspace/target.md');
+      expect(entry.range).toEqual({
+        start: { line: 4, character: 0 },
+        end: { line: 12, character: 0 },
+      });
+    }
+  });
+
+  it('reveals a section ending at EOF through the final line without expanding block links', async () => {
+    const targetDoc = [
+      '# Top',
+      '',
+      '## Final Section',
+      '',
+      'Paragraph one ^blk-end',
+      '',
+      'Final line at EOF.',
+    ].join('\n');
+    const sourceDoc = '[[target#Final Section]] [[target#^blk-end]]';
+    const { root, opened, openLink } = setupWorkspace({
+      'source.md': sourceDoc,
+      'target.md': targetDoc,
+    });
 
     expect(
-      await openLink(root.joinPath('source.md'), text, {
+      await openLink(root.joinPath('source.md'), sourceDoc, {
         line: 0,
-        character: 5,
+        character: sourceDoc.indexOf('Final Section'),
+      })
+    ).toBe('opened');
+    expect(
+      await openLink(root.joinPath('source.md'), sourceDoc, {
+        line: 0,
+        character: sourceDoc.indexOf('blk-end'),
+      })
+    ).toBe('opened');
+
+    // Heading section spans from line 2 through EOF (exclusive end line 7)
+    expect(opened[0].range).toEqual({
+      start: { line: 2, character: 0 },
+      end: { line: 7, character: 0 },
+    });
+    // Block link stays scoped to its own line (line 4), not the full section
+    expect(opened[1].range?.start.line).toBe(4);
+    expect(opened[1].range?.end.line).toBe(4);
+  });
+
+  it('opens cross-note block references and reveals Block.range', async () => {
+    const targetDoc = '# Title\n\nFirst line.\n\nImportant paragraph ^blk-1\n';
+    const sourceDoc = '[[target#^blk-1]] [Blk](target.md#^blk-1)';
+    const { root, opened, openLink } = setupWorkspace({
+      'source.md': sourceDoc,
+      'target.md': targetDoc,
+    });
+
+    for (const needle of ['target#^blk-1', 'Blk']) {
+      const status = await openLink(root.joinPath('source.md'), sourceDoc, {
+        line: 0,
+        character: sourceDoc.indexOf(needle),
+      });
+      expect(status).toBe('opened');
+    }
+
+    expect(opened).toHaveLength(2);
+    for (const entry of opened) {
+      expect(entry.uri.path).toBe('/workspace/target.md');
+      expect(entry.range?.start.line).toBe(4);
+    }
+  });
+
+  it('resolves self-note heading and block links including [Label](#heading) against live source text', async () => {
+    const indexedSource = '# Old\n';
+    const liveSource =
+      '[[#Local Heading]] [[#local-heading]] [[#^local-blk]] [Jump](#local-heading) [Blk](#^local-blk)\n\n## Local Heading\n\nLocal body ^local-blk\n';
+    const { root, opened, openLink } = setupWorkspace({
+      'source.md': indexedSource,
+    });
+
+    for (const needle of ['#Local Heading', '#local-heading', 'Jump']) {
+      const status = await openLink(root.joinPath('source.md'), liveSource, {
+        line: 0,
+        character: liveSource.indexOf(needle),
+      });
+      expect(status).toBe('opened');
+    }
+    for (const needle of ['#^local-blk', 'Blk']) {
+      const status = await openLink(root.joinPath('source.md'), liveSource, {
+        line: 0,
+        character: liveSource.indexOf(needle),
+      });
+      expect(status).toBe('opened');
+    }
+
+    expect(opened).toHaveLength(5);
+    expect(opened.slice(0, 3).map(o => o.range?.start.line)).toEqual([2, 2, 2]);
+    expect(opened.slice(3, 5).map(o => o.range?.start.line)).toEqual([4, 4]);
+    for (const entry of opened) {
+      expect(entry.uri.path).toBe('/workspace/source.md');
+    }
+  });
+
+  it('prefers dirty open TextDocument contents when locating fragments in a target note', async () => {
+    const sourceDoc = '[[target#New Dirty Heading]] [[target#^dirty-blk]]';
+    const { root, opened, openLink } = setupWorkspace(
+      {
+        'source.md': sourceDoc,
+        'target.md': '# Old Disk Heading\n',
+      },
+      {
+        'target.md':
+          '# Old Disk Heading\n\n## New Dirty Heading\n\nDirty block ^dirty-blk\n',
+      }
+    );
+
+    expect(
+      await openLink(root.joinPath('source.md'), sourceDoc, {
+        line: 0,
+        character: sourceDoc.indexOf('New Dirty'),
+      })
+    ).toBe('opened');
+    expect(
+      await openLink(root.joinPath('source.md'), sourceDoc, {
+        line: 0,
+        character: sourceDoc.indexOf('dirty-blk'),
+      })
+    ).toBe('opened');
+
+    expect(opened.map(o => o.range?.start.line)).toEqual([2, 4]);
+  });
+
+  it('treats duplicate headings and duplicate block IDs as ambiguous without revealing', async () => {
+    const targetDoc =
+      '# Dup Heading\n\n## Dup Heading\n\n## My Section\n\n## My-Section\n\nFirst ^dup-blk\n\nSecond ^dup-blk\n';
+    const sourceDoc =
+      '[[target#Dup Heading]] [[target#my-section]] [[target#^dup-blk]]';
+    const { root, opened, openLink } = setupWorkspace({
+      'source.md': sourceDoc,
+      'target.md': targetDoc,
+    });
+
+    for (const needle of ['Dup Heading', 'my-section', 'dup-blk']) {
+      const status = await openLink(root.joinPath('source.md'), sourceDoc, {
+        line: 0,
+        character: sourceDoc.indexOf(needle),
+      });
+      expect(status).toBe('ambiguous');
+    }
+    expect(opened).toEqual([]);
+  });
+
+  it('opens an existing note without reveal when the requested heading or block is missing', async () => {
+    const sourceDoc =
+      '[[target#Missing Heading]] [[target#^missing-blk]] [Miss](target.md#missing)';
+    const { root, opened, openLink } = setupWorkspace({
+      'source.md': sourceDoc,
+      'target.md': '# Real Heading\n\nBody ^real-blk\n',
+    });
+
+    for (const needle of ['Missing Heading', 'missing-blk', 'Miss']) {
+      const status = await openLink(root.joinPath('source.md'), sourceDoc, {
+        line: 0,
+        character: sourceDoc.indexOf(needle),
+      });
+      expect(status).toBe('opened');
+    }
+
+    expect(opened).toHaveLength(3);
+    for (const entry of opened) {
+      expect(entry.uri.path).toBe('/workspace/target.md');
+      expect(entry.range).toBeUndefined();
+    }
+  });
+
+  it('rejects fragment links with disallowed schemes, path traversal, or inside code blocks', async () => {
+    const sourceDoc =
+      '[Web](https://example.com#sec) [Up](../outside.md#sec) [[../outside#sec]] `[Inline](#sec)`\n\n```md\n[Fenced](#sec)\n```\n';
+    const { root, opened, openLink } = setupWorkspace({
+      'source.md': sourceDoc,
+      'target.md': '# Sec',
+    });
+
+    expect(
+      await openLink(root.joinPath('source.md'), sourceDoc, {
+        line: 0,
+        character: sourceDoc.indexOf('Web'),
       })
     ).toBe('unsupported');
     expect(
-      await openLink(root.joinPath('source.md'), text, {
+      await openLink(root.joinPath('source.md'), sourceDoc, {
         line: 0,
-        character: 24,
+        character: sourceDoc.indexOf('Up'),
       })
     ).toBe('unsupported');
     expect(
-      await openLink(root.joinPath('source.md'), text, {
+      await openLink(root.joinPath('source.md'), sourceDoc, {
         line: 0,
-        character: 40,
+        character: sourceDoc.indexOf('../outside#sec'),
       })
     ).toBe('unsupported');
     expect(
-      await openLink(root.joinPath('source.md'), text, {
+      await openLink(root.joinPath('source.md'), sourceDoc, {
         line: 0,
-        character: 65,
+        character: sourceDoc.indexOf('Inline'),
+      })
+    ).toBe('unsupported');
+    expect(
+      await openLink(root.joinPath('source.md'), sourceDoc, {
+        line: 3,
+        character: 2,
       })
     ).toBe('unsupported');
     expect(opened).toEqual([]);
