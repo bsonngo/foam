@@ -123,7 +123,8 @@ export class LivePreviewEditorProvider
     private readonly openLink?: OpenLink,
     private readonly revealCoordinator?: RevealCoordinator,
     private readonly provideCompletion?: ProvideCompletion,
-    private readonly provideHover?: ProvideHover
+    private readonly provideHover?: ProvideHover,
+    private readonly openEmbedTarget?: (uri: URI) => Promise<void>
   ) {}
 
   resolveCustomTextEditor(
@@ -228,7 +229,11 @@ export class LivePreviewEditorProvider
         ? destination => this.resolveEmbed!(document, destination)
         : undefined,
       async uri => {
-        await vscode.window.showTextDocument(toVsCodeUri(uri));
+        if (this.openEmbedTarget && uri.isMarkdown()) {
+          await this.openEmbedTarget(uri);
+        } else {
+          await vscode.window.showTextDocument(toVsCodeUri(uri));
+        }
       },
       invalidation.track,
       invalidation.untrack,

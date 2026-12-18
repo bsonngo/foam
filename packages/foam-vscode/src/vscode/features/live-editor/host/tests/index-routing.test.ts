@@ -17,7 +17,7 @@ import type { Foam, IDataStore } from '@foam/core';
 import type { TextPosition } from '../../shared/protocol';
 import type { RevealCoordinatorDependencies } from '../editor-reveal';
 import { MediaResolveError } from '../media-errors';
-import liveEditor from '../../index';
+import activateLiveEditor from '../../index';
 
 const captured = vi.hoisted(() => ({
   dependencies: undefined as RevealCoordinatorDependencies | undefined,
@@ -30,6 +30,9 @@ const captured = vi.hoisted(() => ({
   registerCommand: vi.fn((_command: string, _handler: unknown) => ({
     dispose: vi.fn(),
   })),
+  activeTabUri: undefined as URI | undefined,
+  activeTextUri: undefined as URI | undefined,
+  openEmbedTarget: undefined as ((uri: URI) => Promise<void>) | undefined,
   showQuickPick: vi.fn(),
   showWarningMessage: vi.fn(),
   showErrorMessage: vi.fn(),
@@ -58,6 +61,11 @@ vi.mock('vscode', () => ({
     registerCommand: captured.registerCommand,
   },
   window: {
+    get activeTextEditor() {
+      return captured.activeTextUri
+        ? { document: { uri: captured.activeTextUri } }
+        : undefined;
+    },
     registerCustomEditorProvider: vi.fn(),
     visibleTextEditors: [],
     showQuickPick: captured.showQuickPick,
@@ -101,11 +109,13 @@ vi.mock('../provider', () => ({
       openLink?: typeof captured.openLink,
       _reveal?: unknown,
       provideCompletion?: typeof captured.provideCompletion,
-      provideHover?: typeof captured.provideHover
+      provideHover?: typeof captured.provideHover,
+      openEmbedTarget?: typeof captured.openEmbedTarget
     ) {
       captured.openLink = openLink;
       captured.provideCompletion = provideCompletion;
       captured.provideHover = provideHover;
+      captured.openEmbedTarget = openEmbedTarget;
     }
   },
 }));
@@ -122,6 +132,74 @@ vi.mock('../editor-reveal', () => ({
     };
   },
 }));
+
+function liveEditor(context: ExtensionContext, foamPromise: Promise<Foam>) {
+  return activateLiveEditor(context, foamPromise, () => captured.activeTabUri);
+}
+
+it.each([
+  ['foam-vscode.open-in-live-preview', 'foam.livePreviewEditor'],
+  ['foam-vscode.open-in-text-editor', 'default'],
+])(
+  'routes %s from the explicit URI, native editor, or active tab',
+  async (command, viewType) => {
+    captured.execute.mockReset();
+    captured.registerCommand.mockReset();
+    const context = { subscriptions: [], extensionUri: undefined };
+    await liveEditor(
+      context as unknown as ExtensionContext,
+      new Promise<Foam>(() => {})
+    );
+    const registration = captured.registerCommand.mock.calls.find(
+      call => call[0] === command
+    );
+    expect(registration).toBeDefined();
+    const handler = registration![1] as (uri?: URI) => Promise<void>;
+    const explicit = URI.file('/workspace/explicit.MD');
+    const native = URI.file('/native/active.md');
+    const tab = URI.file('/preview/tab.md');
+    try {
+      captured.activeTextUri = native;
+      captured.activeTabUri = tab;
+      await handler(explicit);
+      await handler();
+      captured.activeTextUri = undefined;
+      await handler();
+      await handler(URI.file('/workspace/image.png'));
+      await handler(URI.parse('untitled:/workspace/draft.md', null));
+      await handler(URI.parse('https://example.com/note.md', null));
+      captured.activeTabUri = undefined;
+      await handler();
+      expect(captured.execute.mock.calls).toEqual(
+        [explicit, native, tab].map(uri => [
+          'vscode.openWith',
+          uri.toString(),
+          viewType,
+        ])
+      );
+    } finally {
+      captured.activeTextUri = undefined;
+      captured.activeTabUri = undefined;
+    }
+  }
+);
+
+it('wires embed targets through the Live Preview reveal coordinator', async () => {
+  captured.execute.mockReset();
+  const context = { subscriptions: [], extensionUri: undefined };
+  await liveEditor(
+    context as unknown as ExtensionContext,
+    new Promise<Foam>(() => {})
+  );
+  const target = URI.file('/workspace/embedded.md');
+  expect(captured.openEmbedTarget).toBeTypeOf('function');
+  await captured.openEmbedTarget!(target);
+  expect(captured.execute).toHaveBeenCalledExactlyOnceWith(
+    'vscode.openWith',
+    target.toString(),
+    'foam.livePreviewEditor'
+  );
+});
 
 it('opens Live Preview explicitly without associations or native selection', async () => {
   captured.execute.mockReset();

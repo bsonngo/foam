@@ -7,8 +7,13 @@ import {
   window,
   workspace,
   Position,
+  WorkspaceEdit,
 } from 'vscode';
-import { getDocumentEOL, isMdDocument } from '../../services/editor';
+import {
+  getActiveTabUri,
+  getDocumentEOL,
+  isMdDocument,
+} from '../../services/editor';
 import { Foam } from '@foam/core';
 import { FoamWorkspace } from '@foam/core';
 import {
@@ -16,7 +21,11 @@ import {
   LINK_REFERENCE_DEFINITION_HEADER,
   generateLinkReferences,
 } from '@foam/core';
-import { fromVsCodeUri, toVsCodeRange } from '../../utils/vsc-utils';
+import {
+  fromVsCodeUri,
+  toVsCodeRange,
+  toVsCodeUri,
+} from '../../utils/vsc-utils';
 import { ResourceParser } from '@foam/core';
 import { IMatcher } from '@foam/core';
 
@@ -31,21 +40,33 @@ export default async function activate(
       'foam-vscode.update-wikilink-definitions',
       async () => {
         const editor = window.activeTextEditor;
-        if (!editor) {
+        const tabUri = editor ? undefined : getActiveTabUri();
+        const document =
+          editor?.document ??
+          (tabUri && tabUri.scheme !== 'untitled'
+            ? await workspace.openTextDocument(toVsCodeUri(tabUri))
+            : undefined);
+        if (!document) {
           return;
         }
         const edits = await getWikilinkDefinitionEdits(
-          editor.document,
+          document,
           foam.workspace,
           foam.services.parser,
           foam.services.matcher
         );
         if (edits.length > 0) {
-          await editor.edit(editBuilder => {
-            edits.forEach(edit =>
-              editBuilder.replace(edit.range, edit.newText)
-            );
-          });
+          if (editor) {
+            await editor.edit(editBuilder => {
+              edits.forEach(edit =>
+                editBuilder.replace(edit.range, edit.newText)
+              );
+            });
+          } else {
+            const workspaceEdit = new WorkspaceEdit();
+            workspaceEdit.set(document.uri, edits);
+            await workspace.applyEdit(workspaceEdit);
+          }
         }
       }
     ),

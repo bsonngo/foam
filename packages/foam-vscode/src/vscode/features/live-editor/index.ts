@@ -53,8 +53,24 @@ function isValidTextRange(range: unknown): range is TextRange {
 
 export default async function liveEditor(
   context: vscode.ExtensionContext,
-  foamPromise: Promise<Foam>
+  foamPromise: Promise<Foam>,
+  getActiveTabUri: () => URI | undefined
 ) {
+  function getSwitchTarget(uri?: vscode.Uri): URI | undefined {
+    const editorUri = uri ?? vscode.window.activeTextEditor?.document.uri;
+    if (editorUri && typeof editorUri.path !== 'string') return;
+    const target = editorUri ? fromVsCodeUri(editorUri) : getActiveTabUri();
+    if (target?.scheme !== 'file') return;
+
+    const extension = target.getExtension().toLowerCase();
+    if (
+      isMarkdownUri(target) ||
+      extension === Config.getDefaultNoteExtension().toLowerCase()
+    ) {
+      return target;
+    }
+  }
+
   const revealCoordinator = createRevealCoordinator({
     openInVsCode: async (uri, _range, viewColumn) => {
       if (viewColumn !== undefined) {
@@ -447,7 +463,8 @@ export default async function liveEditor(
         document.getText(),
         position
       );
-    }
+    },
+    uri => revealCoordinator.openAndReveal(uri)
   );
 
   context.subscriptions.push(
@@ -461,6 +478,26 @@ export default async function liveEditor(
       openAndReveal: (uri, range, viewColumn) =>
         revealCoordinator.openAndReveal(uri, range, viewColumn),
     }),
+    vscode.commands.registerCommand(
+      'foam-vscode.open-in-live-preview',
+      async (uri?: vscode.Uri) => {
+        const target = getSwitchTarget(uri);
+        if (target) await openInLivePreview(target);
+      }
+    ),
+    vscode.commands.registerCommand(
+      'foam-vscode.open-in-text-editor',
+      async (uri?: vscode.Uri) => {
+        const target = getSwitchTarget(uri);
+        if (target) {
+          await vscode.commands.executeCommand(
+            'vscode.openWith',
+            toVsCodeUri(target.asPlain()),
+            'default'
+          );
+        }
+      }
+    ),
     vscode.commands.registerCommand(
       LIVE_PREVIEW_OPEN_RESOURCE_COMMAND,
       async (uri: URI, range?: TextRange, viewColumn?: vscode.ViewColumn) => {

@@ -347,6 +347,11 @@ export function getCurrentEditorDirectory(): URI {
     return fromVsCodeUri(uri).getDirectory();
   }
 
+  const tabUri = getActiveTabUri();
+  if (tabUri && tabUri.scheme !== 'untitled') {
+    return tabUri.getDirectory();
+  }
+
   throw new Error('No editor open');
 }
 

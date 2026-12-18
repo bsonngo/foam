@@ -156,6 +156,18 @@
       }
     ],
     "menus": {
+      "editor/title": [
+        {
+          "command": "foam-vscode.open-in-live-preview",
+          "when": "editorLangId == markdown && activeCustomEditorId != foam.livePreviewEditor",
+          "group": "navigation"
+        },
+        {
+          "command": "foam-vscode.open-in-text-editor",
+          "when": "activeCustomEditorId == foam.livePreviewEditor",
+          "group": "navigation"
+        }
+      ],
       "view/item/context": [
         {
           "command": "foam-vscode.search-tag",
@@ -444,6 +456,16 @@
       ]
     },
     "commands": [
+      {
+        "command": "foam-vscode.open-in-live-preview",
+        "title": "Foam: Open in Live Preview",
+        "icon": "$(open-preview)"
+      },
+      {
+        "command": "foam-vscode.open-in-text-editor",
+        "title": "Foam: Open in Text Editor",
+        "icon": "$(go-to-file)"
+      },
       {
         "command": "foam-vscode.show-whats-new",
         "title": "Foam: Show What's New"

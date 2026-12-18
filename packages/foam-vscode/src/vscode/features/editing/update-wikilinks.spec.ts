@@ -9,6 +9,7 @@ import {
   showInEditor,
   waitForNoteInFoamWorkspace,
   withModifiedFoamConfiguration,
+  withMarkdownEditorAssociation,
 } from '../../../test/test-utils-vscode';
 
 describe('Update wikilink definitions', () => {
@@ -54,6 +55,29 @@ describe('Update wikilink definitions', () => {
 [doc2]: doc2 "Second"
 [doc3]: doc3 "Third"
 `);
+  });
+
+  it('updates definitions in the active custom tab without opening a text editor', async () => {
+    const target = await createFile('# Target', ['target.md']);
+    const source = await createFile('[[target]]\n', ['source.md']);
+    await waitForNoteInFoamWorkspace(target.uri);
+    const uri = toVsCodeUri(source.uri);
+    await withMarkdownEditorAssociation(async () => {
+      await vscode.commands.executeCommand('vscode.open', uri);
+      expect(vscode.window.activeTextEditor).toBeUndefined();
+      await withModifiedFoamConfiguration(
+        'edit.linkReferenceDefinitions',
+        'withoutExtensions',
+        () =>
+          vscode.commands.executeCommand(
+            'foam-vscode.update-wikilink-definitions'
+          )
+      );
+      expect(
+        (await vscode.workspace.openTextDocument(uri)).getText()
+      ).toContain('[target]: target "Target"');
+      expect(vscode.window.activeTextEditor).toBeUndefined();
+    });
   });
 
   it('updates the definitions of the note being saved, not the active note', async () => {
