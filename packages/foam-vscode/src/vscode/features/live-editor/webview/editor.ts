@@ -28,7 +28,13 @@ import {
 } from '@codemirror/view';
 import type { DecorationSet, EditorViewConfig } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
-import type { TextPosition, TextRange } from '../shared/protocol';
+import { MAX_MEDIA_BYTES } from '../shared/protocol';
+import type {
+  MediaSaveParams,
+  MediaSaveResult,
+  TextPosition,
+  TextRange,
+} from '../shared/protocol';
 import { createEditorHistory, isLocalChange } from './document-sync';
 import { foamCompletion } from './completion';
 import type { CompletionRequester } from './completion';
@@ -387,6 +393,138 @@ export function editorKeymap(onSave: () => Promise<void>) {
   ];
 }
 
+export type MediaSaver = (params: MediaSaveParams) => Promise<MediaSaveResult>;
+
+function extractMediaFiles(transfer: DataTransfer | null | undefined): File[] {
+  if (!transfer) {
+    return [];
+  }
+  if (transfer.files && transfer.files.length > 0) {
+    return Array.from(transfer.files);
+  }
+  const collected: File[] = [];
+  if (transfer.items) {
+    for (const item of Array.from(transfer.items)) {
+      if (item.kind === 'file') {
+        const file = item.getAsFile();
+        if (file) {
+          collected.push(file);
+        }
+      }
+    }
+  }
+  return collected;
+}
+
+function hasExternalFiles(transfer: DataTransfer | null | undefined): boolean {
+  return Boolean(
+    transfer?.types && Array.from(transfer.types).includes('Files')
+  );
+}
+
+async function insertSavedMediaFiles(
+  view: EditorView,
+  saveMedia: MediaSaver,
+  files: readonly File[],
+  dropPos?: number
+): Promise<void> {
+  let nextDropPos = dropPos;
+  for (let index = 0; index < files.length; index++) {
+    const file = files[index];
+    if (!view.dom.isConnected || view.state.readOnly) {
+      return;
+    }
+    if (file.size === 0 || file.size > MAX_MEDIA_BYTES) {
+      continue;
+    }
+    let data: ArrayBuffer;
+    try {
+      data = await file.arrayBuffer();
+    } catch {
+      continue;
+    }
+    if (!view.dom.isConnected || view.state.readOnly) {
+      return;
+    }
+    let result: MediaSaveResult;
+    try {
+      result = await saveMedia({
+        ...(file.name ? { fileName: file.name } : {}),
+        ...(file.type ? { mimeType: file.type } : {}),
+        data,
+      });
+    } catch {
+      continue;
+    }
+    if (!result.ok || !view.dom.isConnected || view.state.readOnly) {
+      continue;
+    }
+    const prefix = index > 0 ? '\n' : '';
+    const insert = `${prefix}${result.markdown}`;
+    if (nextDropPos !== undefined) {
+      const pos = Math.max(0, Math.min(nextDropPos, view.state.doc.length));
+      view.dispatch({
+        changes: { from: pos, to: pos, insert },
+        selection: { anchor: pos + insert.length },
+        scrollIntoView: true,
+      });
+      nextDropPos = pos + insert.length;
+    } else {
+      const selection = view.state.selection.main;
+      view.dispatch({
+        changes: { from: selection.from, to: selection.to, insert },
+        selection: { anchor: selection.from + insert.length },
+        scrollIntoView: true,
+      });
+    }
+  }
+}
+
+function mediaPasteDropExtension(saveMedia: MediaSaver) {
+  return EditorView.domEventHandlers({
+    paste(event, view) {
+      if (view.state.readOnly) {
+        return false;
+      }
+      const files = extractMediaFiles(event.clipboardData);
+      if (files.length === 0) {
+        return false;
+      }
+      event.preventDefault();
+      void insertSavedMediaFiles(view, saveMedia, files);
+      return true;
+    },
+    dragover(event, view) {
+      if (view.state.readOnly || !hasExternalFiles(event.dataTransfer)) {
+        return false;
+      }
+      event.preventDefault();
+      if (event.dataTransfer) {
+        event.dataTransfer.dropEffect = 'copy';
+      }
+      return true;
+    },
+    drop(event, view) {
+      if (view.state.readOnly) {
+        return false;
+      }
+      const files = extractMediaFiles(event.dataTransfer);
+      if (files.length === 0) {
+        return false;
+      }
+      event.preventDefault();
+      const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+      void insertSavedMediaFiles(
+        view,
+        saveMedia,
+        files,
+        pos === null ? undefined : pos
+      );
+      return true;
+    },
+  });
+}
+
 export function createEditor(
   parent: NonNullable<EditorViewConfig['parent']>,
   doc: string,
@@ -401,7 +539,8 @@ export function createEditor(
   subscribeEmbed?: NoteEmbedSubscription,
   openLink?: (position: TextPosition) => void,
   requestCompletion?: CompletionRequester,
-  requestHover?: HoverRequester
+  requestHover?: HoverRequester,
+  saveMedia?: MediaSaver
 ) {
   const editing = new Compartment();
   const preview = new Compartment();
@@ -434,6 +573,7 @@ export function createEditor(
       ...(openLink ? [linkNavigationExtension(openLink)] : []),
       ...(requestCompletion ? [foamCompletion(requestCompletion)] : []),
       ...(requestHover ? [foamHover(requestHover)] : []),
+      ...(saveMedia ? [mediaPasteDropExtension(saveMedia)] : []),
       editorTheme,
       syntaxHighlighting(highlightStyle),
       EditorView.updateListener.of(update => {

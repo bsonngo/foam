@@ -1025,6 +1025,11 @@
           "type": "boolean",
           "default": false,
           "description": "When clicking a node in the graph, open the markdown preview instead of the source editor."
+        },
+        "foam.livePreview.attachmentFolder": {
+          "type": "string",
+          "default": "attachments",
+          "description": "Folder relative to the active note's directory where pasted or dropped media files are saved in Live Preview. Use '.' to save next to the note."
         }
       }
     },

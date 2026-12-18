@@ -5,6 +5,8 @@ import type {
   HoverProvideResult,
   LinkOpenStatus,
   MediaResult,
+  MediaSaveParams,
+  MediaSaveResult,
   NoteEmbedRpcResult,
   RpcError,
   RpcRequest,
@@ -51,7 +53,8 @@ export function createRpcRouter(
   provideCompletion?: (
     position: TextPosition
   ) => Promise<CompletionProvideResult>,
-  provideHover?: (position: TextPosition) => Promise<HoverProvideResult>
+  provideHover?: (position: TextPosition) => Promise<HoverProvideResult>,
+  saveMedia?: (params: MediaSaveParams) => Promise<MediaSaveResult>
 ) {
   let disposed = false;
   let ready = false;
@@ -106,7 +109,8 @@ export function createRpcRouter(
           if (
             (method === 'media.resolve' ||
               method === 'media.cancel' ||
-              method === 'media.open') &&
+              method === 'media.open' ||
+              method === 'media.save') &&
             !ready
           ) {
             return failure({
@@ -225,6 +229,25 @@ export function createRpcRouter(
                 activeMedia = undefined;
               }
             }
+            case 'media.save':
+              if (!saveMedia) {
+                return {
+                  ...response,
+                  method,
+                  ok: true,
+                  result: {
+                    ok: false,
+                    code: 'write-failed',
+                    message: 'Media storage is unavailable.',
+                  },
+                };
+              }
+              return {
+                ...response,
+                method,
+                ok: true,
+                result: await saveMedia(request.params),
+              };
             case 'embed.open':
             case 'embed.resolve': {
               if (!resolveEmbed) {
@@ -421,6 +444,18 @@ export function createRpcRouter(
                 ? error
                 : new MediaResolveError('HOST_READ_FAILURE');
             return failure({ code: safe.code, message: safe.message });
+          }
+          if (request.method === 'media.save') {
+            return {
+              ...response,
+              method: 'media.save',
+              ok: true,
+              result: {
+                ok: false,
+                code: 'write-failed',
+                message: 'Could not save the media file.',
+              },
+            };
           }
           if (
             request.method === 'image.resolve' &&

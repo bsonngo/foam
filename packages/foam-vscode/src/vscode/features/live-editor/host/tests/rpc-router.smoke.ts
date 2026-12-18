@@ -1029,3 +1029,97 @@ test('hover.provide requires handshake, validates revision before and after asyn
   equal(await inFlight, undefined);
   equal(router.handle(request), undefined);
 });
+
+test('routes media.save after handshake and fails safely when unavailable or throwing', async () => {
+  const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47]).buffer;
+  const request = {
+    ...envelope,
+    type: 'request',
+    id: 'media-save-1',
+    method: 'media.save',
+    params: {
+      fileName: 'clip.png',
+      mimeType: 'image/png',
+      data: bytes,
+    },
+  } as const;
+
+  const received: unknown[] = [];
+  const router = createRpcRouter(
+    envelope.sessionId,
+    {
+      getSnapshot: () => snapshot,
+      reload: async () => snapshot,
+      apply: () => fail('Unexpected apply'),
+      save: () => fail('Unexpected save'),
+      dispose: () => {},
+    },
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    async params => {
+      received.push(params);
+      if (params.fileName === 'throw.png') {
+        throw new Error('C:\\secret\\disk-error');
+      }
+      return {
+        ok: true,
+        relativePath: 'attachments/clip.png',
+        markdown: '![](attachments/clip.png)',
+      };
+    }
+  );
+
+  const early = await router.handle(request);
+  if (early?.ok !== false) fail('expected INVALID_SESSION');
+  equal(early.error.code, 'INVALID_SESSION');
+
+  await router.handle(ready);
+  const ok = await router.handle(request);
+  if (ok?.ok !== true || ok.method !== 'media.save') {
+    fail('expected media.save response');
+  }
+  deepEqual(ok.result, {
+    ok: true,
+    relativePath: 'attachments/clip.png',
+    markdown: '![](attachments/clip.png)',
+  });
+  equal(received.length, 1);
+
+  const thrown = await router.handle({
+    ...request,
+    id: 'media-save-err',
+    params: { fileName: 'throw.png', data: bytes },
+  });
+  if (thrown?.ok !== true || thrown.method !== 'media.save') {
+    fail('expected safe write-failed result');
+  }
+  equal(thrown.result.ok, false);
+  if (!thrown.result.ok) {
+    equal(thrown.result.code, 'write-failed');
+  }
+
+  const noHandlerRouter = createRpcRouter(envelope.sessionId, {
+    getSnapshot: () => snapshot,
+    reload: async () => snapshot,
+    apply: () => fail('Unexpected apply'),
+    save: () => fail('Unexpected save'),
+    dispose: () => {},
+  });
+  await noHandlerRouter.handle(ready);
+  const unavailable = await noHandlerRouter.handle(request);
+  if (unavailable?.ok !== true || unavailable.method !== 'media.save') {
+    fail('expected safe write-failed when handler omitted');
+  }
+  equal(unavailable.result.ok, false);
+  if (!unavailable.result.ok) {
+    equal(unavailable.result.code, 'write-failed');
+  }
+});

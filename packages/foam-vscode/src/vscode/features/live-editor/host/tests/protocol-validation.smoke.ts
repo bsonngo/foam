@@ -1071,3 +1071,109 @@ test('hover.provide validates request params and bounded hover results', () => {
     );
   }
 });
+
+test('media.save validates bounded ArrayBuffer requests and safe results', () => {
+  const validBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47]).buffer;
+  const saveReq = {
+    ...envelope,
+    type: 'request',
+    id: 'media-save-1',
+    method: 'media.save',
+    params: {
+      fileName: 'diagram.png',
+      mimeType: 'image/png',
+      data: validBytes,
+    },
+  };
+  equal(isWebviewToHostMessage(saveReq), true);
+  equal(
+    isWebviewToHostMessage({
+      ...saveReq,
+      params: { data: validBytes },
+    }),
+    true
+  );
+
+  for (const params of [
+    {},
+    { data: new ArrayBuffer(0) },
+    { data: new ArrayBuffer(MAX_MEDIA_BYTES + 1) },
+    { data: 'base64-not-allowed' },
+    { data: [1, 2, 3] },
+    { data: validBytes, fileName: '' },
+    { data: validBytes, fileName: 'x'.repeat(256) },
+    { data: validBytes, fileName: 'bad\0name.png' },
+    { data: validBytes, fileName: 'bad\nname.png' },
+    { data: validBytes, mimeType: '' },
+    { data: validBytes, mimeType: 'x'.repeat(129) },
+    { data: validBytes, targetFolder: '../outside' },
+    { data: validBytes, extra: true },
+  ]) {
+    equal(isWebviewToHostMessage({ ...saveReq, params }), false);
+  }
+
+  for (const result of [
+    {
+      ok: true,
+      relativePath: 'attachments/diagram.png',
+      markdown: '![](attachments/diagram.png)',
+    },
+    {
+      ok: false,
+      code: 'unsupported-type',
+      message: 'Unsupported media type.',
+    },
+    {
+      ok: false,
+      code: 'too-large',
+      message: 'Media exceeds size limit.',
+    },
+    {
+      ok: false,
+      code: 'invalid-destination',
+      message: 'Invalid attachment folder.',
+    },
+    {
+      ok: false,
+      code: 'untrusted-or-outside-workspace',
+      message: 'Workspace untrusted or path outside workspace.',
+    },
+    {
+      ok: false,
+      code: 'untitled-document',
+      message: 'Save the note first.',
+    },
+    {
+      ok: false,
+      code: 'write-failed',
+      message: 'Could not write file.',
+    },
+  ]) {
+    equal(
+      isHostToWebviewMessage({
+        ...readyResponse,
+        method: 'media.save',
+        result,
+      }),
+      true
+    );
+  }
+
+  for (const result of [
+    { ok: true, relativePath: '', markdown: '![](a.png)' },
+    { ok: true, relativePath: 'a.png', markdown: '' },
+    { ok: true, relativePath: 'a.png', markdown: '![](a.png)', extra: 1 },
+    { ok: false, code: 'unknown-code', message: 'nope' },
+    { ok: false, code: 'write-failed', message: 123 },
+    { ok: false, code: 'write-failed', message: 'err', extra: 1 },
+  ]) {
+    equal(
+      isHostToWebviewMessage({
+        ...readyResponse,
+        method: 'media.save',
+        result,
+      }),
+      false
+    );
+  }
+});

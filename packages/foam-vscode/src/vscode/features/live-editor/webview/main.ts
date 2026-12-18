@@ -308,6 +308,16 @@ if (!sessionId) {
       } catch {
         return null;
       }
+    },
+    async params => {
+      if (disposed) {
+        return {
+          ok: false,
+          code: 'write-failed',
+          message: 'Editor session is closed.',
+        };
+      }
+      return rpc.request('media.save', params);
     }
   );
   container.prepend(createEditorMenu(editor, controls.signal));

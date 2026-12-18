@@ -8,6 +8,8 @@ export const MAX_IMAGE_BYTES = 1024 * 1024;
 export const MAX_IMAGE_DESTINATION_LENGTH = 2048;
 export const MAX_MEDIA_BYTES = 5 * 1024 * 1024;
 export const MAX_MEDIA_DESTINATION_LENGTH = 2048;
+export const MAX_MEDIA_SAVE_FILENAME_LENGTH = 255;
+export const MAX_MEDIA_SAVE_MIME_LENGTH = 128;
 export const MAX_EMBED_DESTINATION_LENGTH = 2048;
 export const MAX_EMBED_CONTENT_BYTES = 256 * 1024;
 export const MAX_EMBED_SUBSCRIPTIONS = 512;
@@ -127,6 +129,24 @@ export interface MediaResult {
   bytes: ArrayBuffer;
 }
 
+export type MediaSaveErrorCode =
+  | 'unsupported-type'
+  | 'too-large'
+  | 'invalid-destination'
+  | 'untrusted-or-outside-workspace'
+  | 'untitled-document'
+  | 'write-failed';
+
+export interface MediaSaveParams {
+  fileName?: string;
+  mimeType?: string;
+  data: ArrayBuffer;
+}
+
+export type MediaSaveResult =
+  | { ok: true; relativePath: string; markdown: string }
+  | { ok: false; code: MediaSaveErrorCode; message: string };
+
 /** Zero-based line and character, with character measured in UTF-16 code units. */
 export interface TextPosition {
   line: number;
@@ -220,6 +240,10 @@ interface RpcMethodMap {
   'media.open': {
     params: { destination: string };
     result: { opened: boolean };
+  };
+  'media.save': {
+    params: MediaSaveParams;
+    result: MediaSaveResult;
   };
   'embed.resolve': {
     params: { destination: string; subscriptionId?: string };

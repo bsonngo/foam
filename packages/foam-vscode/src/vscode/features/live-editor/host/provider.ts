@@ -5,6 +5,8 @@ import type {
   HoverProvideResult,
   LinkOpenStatus,
   MediaResult,
+  MediaSaveParams,
+  MediaSaveResult,
   TextPosition,
   TextRange,
 } from '../shared/protocol';
@@ -42,6 +44,11 @@ type ProvideHover = (
   document: vscode.TextDocument,
   position: TextPosition
 ) => Promise<HoverProvideResult>;
+
+type SaveMedia = (
+  document: vscode.TextDocument,
+  params: MediaSaveParams
+) => Promise<MediaSaveResult>;
 
 function trackDocument(document: vscode.TextDocument) {
   const sync = createDocumentSync(
@@ -124,7 +131,8 @@ export class LivePreviewEditorProvider
     private readonly revealCoordinator?: RevealCoordinator,
     private readonly provideCompletion?: ProvideCompletion,
     private readonly provideHover?: ProvideHover,
-    private readonly openEmbedTarget?: (uri: URI) => Promise<void>
+    private readonly openEmbedTarget?: (uri: URI) => Promise<void>,
+    private readonly saveMedia?: SaveMedia
   ) {}
 
   resolveCustomTextEditor(
@@ -249,7 +257,8 @@ export class LivePreviewEditorProvider
         : undefined,
       this.provideHover
         ? position => this.provideHover!(document, position)
-        : undefined
+        : undefined,
+      this.saveMedia ? params => this.saveMedia!(document, params) : undefined
     );
     const documentUri = fromVsCodeUri(document.uri);
     const revealHandle: RevealSessionHandle = {

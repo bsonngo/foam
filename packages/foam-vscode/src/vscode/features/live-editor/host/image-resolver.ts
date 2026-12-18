@@ -1,4 +1,4 @@
-import { constants } from 'node:fs';
+import fs from 'node:fs';
 import type { Stats } from 'node:fs';
 import { open, realpath, stat } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
@@ -142,7 +142,7 @@ const mimeByExtension: Record<string, ImageMime> = {
   '.webp': 'image/webp',
 };
 
-function hasSignature(bytes: Buffer, mime: string): boolean {
+export function hasSignature(bytes: Buffer, mime: string): boolean {
   switch (mime) {
     case 'image/png':
       return (
@@ -240,9 +240,9 @@ export async function resolveImageResource(
       throw new ImageResolveError('FILE_TOO_LARGE');
     const handle = await open(
       realTarget,
-      constants.O_RDONLY |
-        (constants.O_NOFOLLOW ?? 0) |
-        (constants.O_NONBLOCK ?? 0)
+      fs.constants.O_RDONLY |
+        (fs.constants.O_NOFOLLOW ?? 0) |
+        (fs.constants.O_NONBLOCK ?? 0)
     );
     let bytes: Buffer;
     try {

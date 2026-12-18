@@ -26,6 +26,7 @@ import {
 } from './host/ambiguous-link-picker';
 import { createMissingNoteCreator } from './host/missing-note-creator';
 import { createNoteEmbedResolver } from './host/note-embed-resolver';
+import { saveMediaAttachment } from './host/media-storage';
 import {
   isCanonicalPathWithinRoots,
   readBoundedMarkdown,
@@ -464,7 +465,29 @@ export default async function liveEditor(
         position
       );
     },
-    uri => revealCoordinator.openAndReveal(uri)
+    uri => revealCoordinator.openAndReveal(uri),
+    async (document, params) => {
+      const attachmentFolder = vscode.workspace
+        .getConfiguration('foam.livePreview', document.uri)
+        .get<string>('attachmentFolder', 'attachments');
+      const result = await saveMediaAttachment({
+        documentUri: document.uri,
+        workspaceFolder: vscode.workspace.getWorkspaceFolder(document.uri),
+        isTrusted: vscode.workspace.isTrusted,
+        attachmentFolder,
+        params,
+        onSaved: async savedPath => {
+          const foam = await foamPromise;
+          await foam.workspace.fetchAndSet(
+            fromVsCodeUri(vscode.Uri.file(savedPath))
+          );
+        },
+      });
+      if (!result.ok) {
+        void vscode.window.showWarningMessage(result.message);
+      }
+      return result;
+    }
   );
 
   context.subscriptions.push(

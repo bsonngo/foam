@@ -16,6 +16,8 @@ import {
   MAX_EMBED_SUBSCRIPTIONS,
   MAX_MEDIA_BYTES,
   MAX_MEDIA_DESTINATION_LENGTH,
+  MAX_MEDIA_SAVE_FILENAME_LENGTH,
+  MAX_MEDIA_SAVE_MIME_LENGTH,
   PROTOCOL_VERSION,
   RPC_CHANNEL,
 } from './protocol';
@@ -30,6 +32,8 @@ import type {
   HostToWebviewMessage,
   HoverProvideResult,
   MediaResult,
+  MediaSaveParams,
+  MediaSaveResult,
   NoteEmbedRpcResult,
   RpcError,
   RpcResponse,
@@ -545,6 +549,8 @@ export function isWebviewToHostMessage(
         Object.hasOwn(params, 'requestId') &&
         isId(params.requestId)
       );
+    case 'media.save':
+      return isMediaSaveParams(params);
     case 'embed.unsubscribe':
       return (
         isRecord(params) &&
@@ -621,6 +627,7 @@ export function isHostToWebviewMessage(
     method !== 'media.resolve' &&
     method !== 'media.cancel' &&
     method !== 'media.open' &&
+    method !== 'media.save' &&
     method !== 'embed.resolve' &&
     method !== 'embed.open' &&
     method !== 'embed.unsubscribe' &&
@@ -669,6 +676,9 @@ export function isHostToWebviewMessage(
       result.opened === true
     );
   }
+  if (method === 'media.save') {
+    return isMediaSaveResult(result);
+  }
   if (method === 'embed.resolve') {
     return isNoteEmbedResult(result);
   }
@@ -715,8 +725,95 @@ export function isMediaResult(result: unknown): result is MediaResult {
       result.mime === 'audio/mpeg' ||
       result.mime === 'audio/wav' ||
       result.mime === 'audio/ogg') &&
-    result.bytes instanceof ArrayBuffer &&
+    isArrayBuffer(result.bytes) &&
     result.bytes.byteLength > 0 &&
     result.bytes.byteLength <= MAX_MEDIA_BYTES
+  );
+}
+
+function isArrayBuffer(value: unknown): value is ArrayBuffer {
+  return (
+    value instanceof ArrayBuffer ||
+    Object.prototype.toString.call(value) === '[object ArrayBuffer]'
+  );
+}
+
+function isSingleLineBoundedString(
+  value: unknown,
+  maxLength: number
+): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length > 0 &&
+    value.length <= maxLength &&
+    !value.includes('\0') &&
+    !value.includes('\r') &&
+    !value.includes('\n')
+  );
+}
+
+function isMediaSaveParams(value: unknown): value is MediaSaveParams {
+  if (!isRecord(value)) {
+    return false;
+  }
+  const allowed = new Set(['fileName', 'mimeType', 'data']);
+  if (!hasOnlyAllowedKeys(value, allowed) || !Object.hasOwn(value, 'data')) {
+    return false;
+  }
+  if (
+    !isArrayBuffer(value.data) ||
+    value.data.byteLength <= 0 ||
+    value.data.byteLength > MAX_MEDIA_BYTES
+  ) {
+    return false;
+  }
+  if (
+    Object.hasOwn(value, 'fileName') &&
+    !isSingleLineBoundedString(value.fileName, MAX_MEDIA_SAVE_FILENAME_LENGTH)
+  ) {
+    return false;
+  }
+  if (
+    Object.hasOwn(value, 'mimeType') &&
+    !isSingleLineBoundedString(value.mimeType, MAX_MEDIA_SAVE_MIME_LENGTH)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function isMediaSaveResult(value: unknown): value is MediaSaveResult {
+  if (!isRecord(value) || typeof value.ok !== 'boolean') {
+    return false;
+  }
+  if (value.ok) {
+    const allowed = new Set(['ok', 'relativePath', 'markdown']);
+    return (
+      hasOnlyAllowedKeys(value, allowed) &&
+      Object.hasOwn(value, 'relativePath') &&
+      Object.hasOwn(value, 'markdown') &&
+      isSingleLineBoundedString(
+        value.relativePath,
+        MAX_MEDIA_DESTINATION_LENGTH
+      ) &&
+      isSingleLineBoundedString(
+        value.markdown,
+        MAX_MEDIA_DESTINATION_LENGTH + 8
+      )
+    );
+  }
+  const allowed = new Set(['ok', 'code', 'message']);
+  return (
+    hasOnlyAllowedKeys(value, allowed) &&
+    Object.hasOwn(value, 'code') &&
+    Object.hasOwn(value, 'message') &&
+    (value.code === 'unsupported-type' ||
+      value.code === 'too-large' ||
+      value.code === 'invalid-destination' ||
+      value.code === 'untrusted-or-outside-workspace' ||
+      value.code === 'untitled-document' ||
+      value.code === 'write-failed') &&
+    typeof value.message === 'string' &&
+    value.message.length <= 512
   );
 }
