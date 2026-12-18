@@ -8,6 +8,14 @@ import {
   resolveMediaResource,
 } from './host/provider';
 import { createRevealCoordinator } from './host/editor-reveal';
+import {
+  LIVE_PREVIEW_OPEN_RESOURCE_COMMAND,
+  LIVE_PREVIEW_VIEW_TYPE,
+  isMarkdownUri,
+  openInLivePreview,
+  registerLivePreviewNavigation,
+} from './host/live-preview-bridge';
+import type { TextRange } from './shared/protocol';
 import { createLinkNavigator } from './host/link-navigator';
 import { createCompletionProvider } from './host/completion-provider';
 import { createHoverProvider } from './host/hover-provider';
@@ -24,16 +32,43 @@ import {
 
 const MEDIA_VIEWER_EXTENSIONS = new Set(['.mp4', '.mp3', '.wav', '.ogg']);
 
+function isValidTextPosition(pos: unknown): pos is TextRange['start'] {
+  return (
+    !!pos &&
+    typeof pos === 'object' &&
+    Number.isFinite((pos as TextRange['start']).line) &&
+    Number.isFinite((pos as TextRange['start']).character)
+  );
+}
+
+function isValidTextRange(range: unknown): range is TextRange {
+  return (
+    !!range &&
+    typeof range === 'object' &&
+    isValidTextPosition((range as TextRange).start) &&
+    isValidTextPosition((range as TextRange).end)
+  );
+}
+
 export default async function liveEditor(
   context: vscode.ExtensionContext,
   foamPromise: Promise<Foam>
 ) {
   const revealCoordinator = createRevealCoordinator({
-    openInVsCode: async uri => {
+    openInVsCode: async (uri, _range, viewColumn) => {
+      if (viewColumn !== undefined) {
+        await vscode.commands.executeCommand(
+          'vscode.openWith',
+          toVsCodeUri(uri),
+          LIVE_PREVIEW_VIEW_TYPE,
+          viewColumn
+        );
+        return;
+      }
       await vscode.commands.executeCommand(
         'vscode.openWith',
         toVsCodeUri(uri),
-        'foam.livePreviewEditor'
+        LIVE_PREVIEW_VIEW_TYPE
       );
     },
   });
@@ -289,8 +324,26 @@ export default async function liveEditor(
       activeAmbiguousPicker?.dispose();
       revealCoordinator.dispose();
     }),
+    registerLivePreviewNavigation({
+      hasSession: uri => revealCoordinator.hasSession(uri),
+      openAndReveal: (uri, range, viewColumn) =>
+        revealCoordinator.openAndReveal(uri, range, viewColumn),
+    }),
+    vscode.commands.registerCommand(
+      LIVE_PREVIEW_OPEN_RESOURCE_COMMAND,
+      async (uri: URI, range?: TextRange, viewColumn?: vscode.ViewColumn) => {
+        if (!uri || typeof uri.asPlain !== 'function' || !isMarkdownUri(uri)) {
+          return;
+        }
+        await openInLivePreview(
+          uri,
+          isValidTextRange(range) ? range : undefined,
+          viewColumn
+        );
+      }
+    ),
     vscode.window.registerCustomEditorProvider(
-      'foam.livePreviewEditor',
+      LIVE_PREVIEW_VIEW_TYPE,
       provider,
       {
         supportsMultipleEditorsPerDocument: false,

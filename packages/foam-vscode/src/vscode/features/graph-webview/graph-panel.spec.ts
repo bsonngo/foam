@@ -6,7 +6,7 @@ import { URI } from '@foam/core';
 import { FoamGraph, FoamWorkspace } from '@foam/core';
 import { createTestNote, createTestWorkspace } from '../../../test/test-utils';
 import { MapBasedMemento } from '../../utils/vsc-utils';
-import {
+import activateGraphWebview, {
   createWebviewMessageHandler,
   getGraphStyle,
   getNodeNavigationCommand,
@@ -21,6 +21,7 @@ import {
   resolveViewStyle,
 } from '.';
 import { saveViewState, VIEW_STATE_KEY } from './view-state-store';
+import { registerLivePreviewNavigation } from '../live-editor/host/live-preview-bridge';
 
 // several describes below stub vscode.workspace.getConfiguration; clean up
 // so no test depends on execution order
@@ -362,7 +363,10 @@ describe('graph data folders (#452)', () => {
     const inA = createTestNote({ uri: '/a/notes/one.md' });
     const inB = createTestNote({ uri: '/b/notes/two.md' });
     workspace.set(inA).set(inB);
-    const foam = { workspace, graph: FoamGraph.fromWorkspace(workspace) } as any;
+    const foam = {
+      workspace,
+      graph: FoamGraph.fromWorkspace(workspace),
+    } as any;
     const panel = {
       webview: { postMessage: vi.fn() },
     } as unknown as vscode.WebviewPanel;
@@ -531,7 +535,12 @@ describe('graph view state persistence', () => {
     });
     const panel = makeStatePanel('Foam Graph');
 
-    await createWebviewMessageHandler(panel, makeFoam(), memento, undefined)({
+    await createWebviewMessageHandler(
+      panel,
+      makeFoam(),
+      memento,
+      undefined
+    )({
       type: 'webviewDidResetViewState',
       payload: { viewName: 'Journal' },
     });
@@ -577,7 +586,11 @@ describe('postRestyledView', () => {
         if (key === 'style') return { background: '#000000' };
         if (key === 'views')
           return [
-            { name: 'Clean', show: { tag: { enabled: false } }, groups: [group] },
+            {
+              name: 'Clean',
+              show: { tag: { enabled: false } },
+              groups: [group],
+            },
           ];
         return undefined;
       },
@@ -638,5 +651,335 @@ describe('retargetGraphPanel', () => {
       (call: any[]) => call[0].type
     );
     expect(types).toEqual(['didUpdateStyle']);
+  });
+});
+
+describe('Live Preview & safety integration (P05-S4.2)', () => {
+  const makePanel = () =>
+    ({
+      title: 'Foam Graph',
+      webview: { postMessage: vi.fn() },
+    } as unknown as vscode.WebviewPanel);
+
+  it('emits didSelectNote after didUpdateGraphData on webviewDidLoad when initialActiveUri is provided', async () => {
+    const ws = createTestWorkspace();
+    const note = createTestNote({ uri: '/notes/note-a.md' });
+    ws.set(note);
+    const foam = { workspace: ws, graph: FoamGraph.fromWorkspace(ws) } as any;
+    const panel = makePanel();
+    const memento = new MapBasedMemento();
+
+    await createWebviewMessageHandler(panel, foam, memento, undefined, {
+      getInitialActiveUri: () => note.uri,
+    })({ type: 'webviewDidLoad' });
+
+    const messages = (panel.webview.postMessage as any).mock.calls.map(
+      (call: any[]) => call[0]
+    );
+    expect(messages.map((m: any) => m.type)).toEqual([
+      'didUpdateStyle',
+      'didRestoreViewState',
+      'didUpdateGraphData',
+      'didSelectNote',
+    ]);
+    expect(messages[3]).toEqual({
+      type: 'didSelectNote',
+      payload: note.uri.path,
+    });
+  });
+
+  it('omits didSelectNote on webviewDidLoad when initialActiveUri is undefined', async () => {
+    const ws = createTestWorkspace();
+    const foam = { workspace: ws, graph: FoamGraph.fromWorkspace(ws) } as any;
+    const panel = makePanel();
+    const memento = new MapBasedMemento();
+
+    await createWebviewMessageHandler(panel, foam, memento, undefined, {
+      getInitialActiveUri: () => undefined,
+    })({ type: 'webviewDidLoad' });
+
+    const types = (panel.webview.postMessage as any).mock.calls.map(
+      (call: any[]) => call[0].type
+    );
+    expect(types).toEqual([
+      'didUpdateStyle',
+      'didRestoreViewState',
+      'didUpdateGraphData',
+    ]);
+  });
+
+  it('safely no-ops when clicking a placeholder, tag, or folder node (workspace.find returns null)', async () => {
+    const ws = createTestWorkspace();
+    const foam = { workspace: ws, graph: FoamGraph.fromWorkspace(ws) } as any;
+    const panel = makePanel();
+    const executeSpy = vi.spyOn(vscode.commands, 'executeCommand');
+    const handler = createWebviewMessageHandler(
+      panel,
+      foam,
+      new MapBasedMemento(),
+      undefined
+    );
+
+    await expect(
+      handler({ type: 'webviewDidSelectNode', payload: '/missing-note' })
+    ).resolves.toBeUndefined();
+    await expect(
+      handler({ type: 'webviewDidSelectNode', payload: 'folder:/notes' })
+    ).resolves.toBeUndefined();
+    await expect(
+      handler({ type: 'webviewDidSelectNode', payload: '#some-tag' })
+    ).resolves.toBeUndefined();
+    expect(executeSpy).not.toHaveBeenCalled();
+  });
+
+  it('routes .md node clicks to Live Preview in ViewColumn.One when session exists or preferLivePreview is true', async () => {
+    const ws = createTestWorkspace();
+    const note = createTestNote({ uri: '/notes/note-a.md' });
+    ws.set(note);
+    const foam = { workspace: ws, graph: FoamGraph.fromWorkspace(ws) } as any;
+    const panel = makePanel();
+    const executeSpy = vi.spyOn(vscode.commands, 'executeCommand');
+    const opened: Array<{ uri: URI; range: unknown; viewColumn: unknown }> = [];
+    const reg = registerLivePreviewNavigation({
+      hasSession: () => false,
+      openAndReveal: async (uri, range, viewColumn) => {
+        opened.push({ uri, range, viewColumn });
+      },
+    });
+    vi.spyOn(vscode.workspace, 'getConfiguration').mockReturnValue({
+      get: (_key: string, def?: unknown) => def,
+    } as any);
+
+    try {
+      const handler = createWebviewMessageHandler(
+        panel,
+        foam,
+        new MapBasedMemento(),
+        undefined,
+        { shouldPreferLivePreview: () => true }
+      );
+      await handler({ type: 'webviewDidSelectNode', payload: note.uri.path });
+
+      expect(opened).toEqual([
+        { uri: note.uri, range: undefined, viewColumn: vscode.ViewColumn.One },
+      ]);
+      expect(executeSpy).not.toHaveBeenCalled();
+    } finally {
+      reg.dispose();
+    }
+  });
+
+  it('routes .md node clicks to Live Preview when target has an active Live Preview session even if preferLivePreview is false', async () => {
+    const ws = createTestWorkspace();
+    const note = createTestNote({ uri: '/notes/note-a.md' });
+    ws.set(note);
+    const foam = { workspace: ws, graph: FoamGraph.fromWorkspace(ws) } as any;
+    const panel = makePanel();
+    const opened: Array<{ uri: URI; viewColumn: unknown }> = [];
+    const reg = registerLivePreviewNavigation({
+      hasSession: uri => uri.isEqual(note.uri),
+      openAndReveal: async (uri, _range, viewColumn) => {
+        opened.push({ uri, viewColumn });
+      },
+    });
+    vi.spyOn(vscode.workspace, 'getConfiguration').mockReturnValue({
+      get: (_key: string, def?: unknown) => def,
+    } as any);
+
+    try {
+      const handler = createWebviewMessageHandler(
+        panel,
+        foam,
+        new MapBasedMemento(),
+        undefined,
+        { shouldPreferLivePreview: () => false }
+      );
+      await handler({ type: 'webviewDidSelectNode', payload: note.uri.path });
+
+      expect(opened).toEqual([
+        { uri: note.uri, viewColumn: vscode.ViewColumn.One },
+      ]);
+    } finally {
+      reg.dispose();
+    }
+  });
+
+  it('preserves markdown.showPreview when foam.graph.navigateToPreview is true', async () => {
+    const ws = createTestWorkspace();
+    const note = createTestNote({ uri: '/notes/note-a.md' });
+    ws.set(note);
+    const foam = { workspace: ws, graph: FoamGraph.fromWorkspace(ws) } as any;
+    const panel = makePanel();
+    const executeSpy = vi
+      .spyOn(vscode.commands, 'executeCommand')
+      .mockResolvedValue(undefined);
+    const opened: URI[] = [];
+    const reg = registerLivePreviewNavigation({
+      hasSession: () => true,
+      openAndReveal: async uri => {
+        opened.push(uri);
+      },
+    });
+    vi.spyOn(vscode.workspace, 'getConfiguration').mockReturnValue({
+      get: (key: string) => (key === 'graph.navigateToPreview' ? true : false),
+    } as any);
+
+    try {
+      const handler = createWebviewMessageHandler(
+        panel,
+        foam,
+        new MapBasedMemento(),
+        undefined,
+        { shouldPreferLivePreview: () => true }
+      );
+      await handler({ type: 'webviewDidSelectNode', payload: note.uri.path });
+
+      expect(executeSpy).toHaveBeenCalledWith(
+        'markdown.showPreview',
+        expect.objectContaining({ path: note.uri.path })
+      );
+      expect(opened).toEqual([]);
+    } finally {
+      reg.dispose();
+    }
+  });
+
+  it('preserves vscode.open in ViewColumn.One for Native TextEditor and non-.md attachments', async () => {
+    const ws = createTestWorkspace();
+    const note = createTestNote({ uri: '/notes/note-a.md' });
+    const img = createTestNote({ uri: '/notes/pic.png', type: 'image' });
+    ws.set(note).set(img);
+    const foam = { workspace: ws, graph: FoamGraph.fromWorkspace(ws) } as any;
+    const panel = makePanel();
+    const executeSpy = vi
+      .spyOn(vscode.commands, 'executeCommand')
+      .mockResolvedValue(undefined);
+    vi.spyOn(vscode.workspace, 'getConfiguration').mockReturnValue({
+      get: (_key: string, def?: unknown) => def,
+    } as any);
+
+    const handler = createWebviewMessageHandler(
+      panel,
+      foam,
+      new MapBasedMemento(),
+      undefined,
+      { shouldPreferLivePreview: () => false }
+    );
+    await handler({ type: 'webviewDidSelectNode', payload: note.uri.path });
+    expect(executeSpy).toHaveBeenCalledWith(
+      'vscode.open',
+      expect.objectContaining({ path: note.uri.path }),
+      vscode.ViewColumn.One
+    );
+
+    executeSpy.mockClear();
+    const lpHandler = createWebviewMessageHandler(
+      panel,
+      foam,
+      new MapBasedMemento(),
+      undefined,
+      { shouldPreferLivePreview: () => true }
+    );
+    await lpHandler({ type: 'webviewDidSelectNode', payload: img.uri.path });
+    expect(executeSpy).toHaveBeenCalledWith(
+      'vscode.open',
+      expect.objectContaining({ path: img.uri.path }),
+      vscode.ViewColumn.One
+    );
+  });
+
+  it('clears initialActiveUri when a Graph panel is disposed before webviewDidLoad', async () => {
+    const ws = createTestWorkspace();
+    const note = createTestNote({ uri: '/notes/note-a.md' });
+    ws.set(note);
+    const foam = { workspace: ws, graph: FoamGraph.fromWorkspace(ws) } as any;
+
+    const commandsMap = new Map<string, (...args: any[]) => any>();
+    const origRegisterSerializer = (vscode.window as any)
+      .registerWebviewPanelSerializer;
+    const origCreateWebviewPanel = (vscode.window as any).createWebviewPanel;
+    const origReadFile = (vscode.workspace.fs as any).readFile;
+    let serializer: vscode.WebviewPanelSerializer | undefined;
+    vi.spyOn(vscode.commands, 'registerCommand').mockImplementation(
+      (name: string, cb: (...args: any[]) => any) => {
+        commandsMap.set(name, cb);
+        return { dispose: () => {} };
+      }
+    );
+    (vscode.window as any).registerWebviewPanelSerializer = (
+      _viewType: string,
+      s: vscode.WebviewPanelSerializer
+    ) => {
+      serializer = s;
+      return { dispose: () => {} };
+    };
+    (vscode.workspace.fs as any).readFile = async () =>
+      new TextEncoder().encode('<html></html>');
+    vi.spyOn(vscode.window.tabGroups, 'activeTabGroup', 'get').mockReturnValue({
+      activeTab: {
+        input: { uri: vscode.Uri.file(note.uri.path) },
+        label: 'note-a.md',
+      },
+      tabs: [],
+    } as any);
+
+    const makeMockPanel = () => {
+      let onDispose: (() => void) | undefined;
+      let onMessage: ((m: any) => Promise<void>) | undefined;
+      const panel = {
+        title: 'Foam Graph',
+        webview: {
+          html: '',
+          asWebviewUri: (u: vscode.Uri) => u,
+          postMessage: vi.fn(),
+          onDidReceiveMessage: (cb: (m: any) => Promise<void>) => {
+            onMessage = cb;
+            return { dispose: () => {} };
+          },
+        },
+        onDidDispose: (cb: () => void) => {
+          onDispose = cb;
+          return { dispose: () => {} };
+        },
+        reveal: vi.fn(),
+      };
+      return {
+        panel: panel as unknown as vscode.WebviewPanel,
+        disposePanel: () => onDispose?.(),
+        emitMessage: (m: any) => onMessage?.(m),
+      };
+    };
+
+    const first = makeMockPanel();
+    const second = makeMockPanel();
+    (vscode.window as any).createWebviewPanel = () => first.panel;
+
+    const context = {
+      extensionUri: vscode.Uri.file('/ext'),
+      subscriptions: [],
+      workspaceState: new MapBasedMemento(),
+    } as unknown as vscode.ExtensionContext;
+
+    try {
+      await activateGraphWebview(context, Promise.resolve(foam));
+      const showGraph = commandsMap.get('foam-vscode.show-graph')!;
+      await showGraph();
+      // Dispose first panel BEFORE webviewDidLoad ever fires
+      first.disposePanel();
+
+      // Restore a second panel via serializer (does not set initialActiveUri)
+      await serializer!.deserializeWebviewPanel(second.panel, {});
+      await second.emitMessage({ type: 'webviewDidLoad' });
+
+      const types = (second.panel.webview.postMessage as any).mock.calls.map(
+        (c: any[]) => c[0].type
+      );
+      expect(types).not.toContain('didSelectNote');
+    } finally {
+      (vscode.window as any).registerWebviewPanelSerializer =
+        origRegisterSerializer;
+      (vscode.window as any).createWebviewPanel = origCreateWebviewPanel;
+      (vscode.workspace.fs as any).readFile = origReadFile;
+    }
   });
 });

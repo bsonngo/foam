@@ -22,6 +22,14 @@ import liveEditor from '../../index';
 const captured = vi.hoisted(() => ({
   dependencies: undefined as RevealCoordinatorDependencies | undefined,
   execute: vi.fn(),
+  openAndRevealCalls: [] as Array<{
+    uri: URI;
+    range?: unknown;
+    viewColumn?: number;
+  }>,
+  registerCommand: vi.fn((_command: string, _handler: unknown) => ({
+    dispose: vi.fn(),
+  })),
   showQuickPick: vi.fn(),
   stat: vi.fn(),
   getWorkspaceFolder: vi.fn(),
@@ -43,7 +51,10 @@ const captured = vi.hoisted(() => ({
   onDidChangeListeners: [] as Array<(event: unknown) => void>,
 }));
 vi.mock('vscode', () => ({
-  commands: { executeCommand: captured.execute },
+  commands: {
+    executeCommand: captured.execute,
+    registerCommand: captured.registerCommand,
+  },
   window: {
     registerCustomEditorProvider: vi.fn(),
     visibleTextEditors: [],
@@ -98,8 +109,11 @@ vi.mock('../editor-reveal', () => ({
   createRevealCoordinator: (dependencies: RevealCoordinatorDependencies) => {
     captured.dependencies = dependencies;
     return {
-      openAndReveal: (uri: URI, range?: unknown) =>
-        dependencies.openInVsCode(uri, range as never),
+      hasSession: () => false,
+      openAndReveal: (uri: URI, range?: unknown, viewColumn?: number) => {
+        captured.openAndRevealCalls.push({ uri, range, viewColumn });
+        return dependencies.openInVsCode(uri, range as never, viewColumn);
+      },
       dispose() {},
     };
   },
@@ -517,4 +531,82 @@ it('wires provideHover into LivePreviewEditorProvider and resolves open document
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
   }
+});
+
+it('registers _foam.liveEditor.openResource and forwards optional viewColumn to vscode.openWith', async () => {
+  captured.execute.mockReset();
+  captured.registerCommand.mockReset();
+  const context = { subscriptions: [], extensionUri: undefined };
+  await liveEditor(
+    context as unknown as ExtensionContext,
+    new Promise<Foam>(() => {})
+  );
+
+  const registration = captured.registerCommand.mock.calls.find(
+    call => call[0] === '_foam.liveEditor.openResource'
+  );
+  expect(registration).toBeDefined();
+  const handler = registration![1] as (
+    uri: URI,
+    range?: unknown,
+    viewColumn?: number
+  ) => Promise<void>;
+
+  const uri = URI.file('/workspace/graph-target.md');
+  await handler(uri, undefined, 1);
+  expect(captured.execute).toHaveBeenCalledWith(
+    'vscode.openWith',
+    uri.toString(),
+    'foam.livePreviewEditor',
+    1
+  );
+});
+
+it('guards _foam.liveEditor.openResource against invalid URIs, non-.md files, and malformed ranges', async () => {
+  captured.execute.mockReset();
+  captured.registerCommand.mockReset();
+  captured.openAndRevealCalls.length = 0;
+  const context = { subscriptions: [], extensionUri: undefined };
+  await liveEditor(
+    context as unknown as ExtensionContext,
+    new Promise<Foam>(() => {})
+  );
+
+  const registration = captured.registerCommand.mock.calls.find(
+    call => call[0] === '_foam.liveEditor.openResource'
+  );
+  expect(registration).toBeDefined();
+  const handler = registration![1] as (
+    uri: unknown,
+    range?: unknown,
+    viewColumn?: number
+  ) => Promise<void>;
+
+  await handler(undefined);
+  await handler({ path: '/workspace/not-a-uri.md' });
+  await handler(URI.file('/workspace/pic.png'));
+  expect(captured.execute).not.toHaveBeenCalled();
+  expect(captured.openAndRevealCalls).toHaveLength(0);
+
+  const mdUri = URI.file('/workspace/valid.md');
+  await handler(mdUri, {
+    start: { line: Number.NaN, character: 0 },
+    end: { line: 1, character: 0 },
+  });
+  await handler(mdUri, { start: { line: 0 } });
+  expect(captured.openAndRevealCalls).toEqual([
+    { uri: mdUri, range: undefined, viewColumn: undefined },
+    { uri: mdUri, range: undefined, viewColumn: undefined },
+  ]);
+
+  const validRange = {
+    start: { line: 2, character: 1 },
+    end: { line: 2, character: 5 },
+  };
+  await handler(mdUri, validRange, 1);
+  expect(captured.openAndRevealCalls[2]).toEqual({
+    uri: mdUri,
+    range: validRange,
+    viewColumn: 1,
+  });
 });

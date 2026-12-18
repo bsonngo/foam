@@ -223,4 +223,82 @@ describe('editor reveal coordinator (P05-S1b-A)', () => {
     coordinator.onSessionReady(uri, session);
     expect(revealed).toEqual([targetRange]);
   });
+
+  it('tracks session registration with hasSession (including Windows drive-letter case) and clears on unregister or dispose', () => {
+    const uri = URI.file('C:/Workspace/target.md');
+    const sameDriveLower = URI.file('c:/Workspace/target.md');
+    const coordinator = createRevealCoordinator({
+      openInVsCode: async () => {},
+    });
+    const session: RevealSessionHandle = {
+      isReady: () => true,
+      revealPanel: () => {},
+      sendReveal: () => true,
+    };
+
+    expect(coordinator.hasSession(uri)).toBe(false);
+
+    const dispose = coordinator.registerSession(uri, session);
+    expect(coordinator.hasSession(uri)).toBe(true);
+    expect(coordinator.hasSession(sameDriveLower)).toBe(true);
+
+    dispose();
+    expect(coordinator.hasSession(uri)).toBe(false);
+
+    coordinator.registerSession(uri, session);
+    expect(coordinator.hasSession(uri)).toBe(true);
+    coordinator.dispose();
+    expect(coordinator.hasSession(uri)).toBe(false);
+  });
+
+  it('opens without range and forwards viewColumn only when no session exists', async () => {
+    const newUri = URI.file('/workspace/new.md');
+    const existingUri = URI.file('/workspace/existing.md');
+    const calls: Array<{
+      uri: URI;
+      range?: TextRange;
+      viewColumn?: number;
+    }> = [];
+    const revealed: TextRange[] = [];
+    let panelRevealed = 0;
+
+    const coordinator = createRevealCoordinator({
+      openInVsCode: async (target, range, viewColumn) => {
+        calls.push({ uri: target, range, viewColumn });
+      },
+    });
+
+    // No session yet, no range, explicit viewColumn = 1 -> forwards viewColumn = 1 and queues nothing.
+    await coordinator.openAndReveal(newUri, undefined, 1);
+    expect(calls).toEqual([{ uri: newUri, range: undefined, viewColumn: 1 }]);
+
+    const newSession: RevealSessionHandle = {
+      isReady: () => true,
+      revealPanel: () => {},
+      sendReveal: range => {
+        revealed.push(range);
+        return true;
+      },
+    };
+    coordinator.registerSession(newUri, newSession);
+    coordinator.onSessionReady(newUri, newSession);
+    expect(revealed).toEqual([]);
+
+    // Existing session + viewColumn = 1 -> reveals existing panel without calling openInVsCode.
+    const existingSession: RevealSessionHandle = {
+      isReady: () => true,
+      revealPanel: () => {
+        panelRevealed++;
+      },
+      sendReveal: range => {
+        revealed.push(range);
+        return true;
+      },
+    };
+    coordinator.registerSession(existingUri, existingSession);
+    await coordinator.openAndReveal(existingUri, undefined, 1);
+    expect(panelRevealed).toBe(1);
+    expect(calls).toHaveLength(1);
+    expect(revealed).toEqual([]);
+  });
 });

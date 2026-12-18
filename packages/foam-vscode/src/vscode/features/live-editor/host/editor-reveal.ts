@@ -10,7 +10,7 @@ export interface RevealSessionHandle {
 }
 
 export interface RevealCoordinatorDependencies {
-  openInVsCode(uri: URI, range?: TextRange): Promise<void>;
+  openInVsCode(uri: URI, range?: TextRange, viewColumn?: number): Promise<void>;
   isOpenInTextEditor?(uri: URI): boolean;
   now?: () => number;
   ttlMs?: number;
@@ -35,6 +35,10 @@ export function createRevealCoordinator({
   const pending = new Map<string, { range: TextRange; expiresAt: number }>();
 
   return {
+    hasSession(uri: URI): boolean {
+      return sessions.has(uriKey(uri));
+    },
+
     registerSession(uri: URI, session: RevealSessionHandle): () => void {
       const key = uriKey(uri);
       sessions.set(key, session);
@@ -61,7 +65,11 @@ export function createRevealCoordinator({
       session.sendReveal(entry.range);
     },
 
-    async openAndReveal(uri: URI, range?: TextRange): Promise<void> {
+    async openAndReveal(
+      uri: URI,
+      range?: TextRange,
+      viewColumn?: number
+    ): Promise<void> {
       const plain = uri.asPlain();
       const key = uriKey(plain);
       // Clear any stale pending reveal from a previous navigation to this URI.
@@ -85,7 +93,7 @@ export function createRevealCoordinator({
         pending.set(key, { range, expiresAt: now() + ttlMs });
       }
       try {
-        await openInVsCode(plain, range);
+        await openInVsCode(plain, range, viewColumn);
       } catch (error) {
         pending.delete(key);
         throw error;

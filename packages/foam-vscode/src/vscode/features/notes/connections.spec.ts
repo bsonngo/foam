@@ -14,6 +14,11 @@ import {
   ResourceRangeTreeItem,
   ResourceTreeItem,
 } from '../../utils/tree-views/tree-view-utils';
+import {
+  LIVE_PREVIEW_OPEN_RESOURCE_COMMAND,
+  LIVE_PREVIEW_VIEW_TYPE,
+  registerLivePreviewNavigation,
+} from '../live-editor/host/live-preview-bridge';
 
 describe('Backlinks panel', () => {
   beforeAll(async () => {
@@ -237,5 +242,203 @@ describe('Backlinks panel', () => {
     expect(notes.map(n => n.resource.uri.path)).toEqual(
       [noteB.uri, noteC.uri, noteD.uri].map(uri => uri.path)
     );
+  });
+
+  describe('Live Preview routing (P05-S4.2)', () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('routes .md backlinks and forward links to Live Preview when active tab is Live Preview, keeping non-.md on vscode.open', async () => {
+      const localRootUri = getUriInWorkspace('lp-routing-root.md');
+      const localWs = createTestWorkspace();
+      const target = createTestNote({
+        root: localRootUri,
+        uri: './target.md',
+        links: [{ to: './photo.png' }, { slug: 'forward-note' }],
+      });
+      const forwardNote = createTestNote({
+        root: localRootUri,
+        uri: './forward-note.md',
+      });
+      const linker = createTestNote({
+        root: localRootUri,
+        uri: './linker.md',
+        links: [{ slug: 'target' }],
+      });
+      const image = createTestNote({
+        root: localRootUri,
+        uri: './photo.png',
+        type: 'image',
+      });
+      localWs.set(target).set(forwardNote).set(linker).set(image);
+      const localGraph = FoamGraph.fromWorkspace(localWs, true);
+      const localProvider = new ConnectionsTreeDataProvider(
+        localWs,
+        localGraph,
+        new MapBasedMemento(),
+        false
+      );
+      localProvider.target = target.uri;
+      await localProvider.refresh();
+
+      vi.spyOn(window.tabGroups, 'activeTabGroup', 'get').mockReturnValue({
+        activeTab: {
+          input: {
+            uri: toVsCodeUri(target.uri),
+            viewType: LIVE_PREVIEW_VIEW_TYPE,
+          },
+          label: 'target.md',
+        },
+        tabs: [],
+      } as any);
+
+      try {
+        const parents =
+          (await localProvider.getChildren()) as ResourceTreeItem[];
+        const linkerParent = parents.find(p =>
+          p.resource.uri.isEqual(linker.uri)
+        )!;
+        const forwardParent = parents.find(p =>
+          p.resource.uri.isEqual(forwardNote.uri)
+        )!;
+        const imageParent = parents.find(p =>
+          p.resource.uri.isEqual(image.uri)
+        )!;
+
+        expect(linkerParent.command).toMatchObject({
+          command: LIVE_PREVIEW_OPEN_RESOURCE_COMMAND,
+          arguments: [linker.uri],
+        });
+        // Forward-link parent is a .md resource too.
+        expect(forwardParent.command).toMatchObject({
+          command: LIVE_PREVIEW_OPEN_RESOURCE_COMMAND,
+          arguments: [forwardNote.uri],
+        });
+        // Non-.md stays on vscode.open.
+        expect(imageParent.command?.command).toBe('vscode.open');
+
+        // Backlink occurrence jumps to linker.uri + range in Live Preview.
+        const linkerChildren = (await localProvider.getChildren(
+          linkerParent
+        )) as ResourceRangeTreeItem[];
+        expect(linkerChildren[0].command).toMatchObject({
+          command: LIVE_PREVIEW_OPEN_RESOURCE_COMMAND,
+          arguments: [linker.uri, linkerChildren[0].range],
+        });
+
+        // Forward-link occurrence targets active .md (target.uri) + range in Live Preview.
+        const forwardChildren = (await localProvider.getChildren(
+          forwardParent
+        )) as ResourceRangeTreeItem[];
+        expect(forwardChildren[0].command).toMatchObject({
+          command: LIVE_PREVIEW_OPEN_RESOURCE_COMMAND,
+          arguments: [target.uri, forwardChildren[0].range],
+        });
+
+        // Forward-link to non-.md image originates in target.md, which IS .md,
+        // wait: clicking the occurrence jumps to the link inside target.md (a .md file)!
+        const imageChildren = (await localProvider.getChildren(
+          imageParent
+        )) as ResourceRangeTreeItem[];
+        expect(imageChildren[0].command).toMatchObject({
+          command: LIVE_PREVIEW_OPEN_RESOURCE_COMMAND,
+          arguments: [target.uri, imageChildren[0].range],
+        });
+      } finally {
+        localProvider.dispose();
+        localGraph.dispose();
+        localWs.dispose();
+      }
+    });
+
+    it('routes .md items with an active Live Preview session even when active tab is a Native TextEditor', async () => {
+      vi.spyOn(window.tabGroups, 'activeTabGroup', 'get').mockReturnValue({
+        activeTab: {
+          input: { uri: toVsCodeUri(noteA.uri) },
+          label: 'note-a.md',
+        },
+        tabs: [],
+      } as any);
+      const reg = registerLivePreviewNavigation({
+        hasSession: uri => uri.isEqual(noteB.uri),
+        openAndReveal: async () => {},
+      });
+
+      try {
+        provider.target = noteA.uri;
+        await provider.refresh();
+        const notes = (await provider.getChildren()) as ResourceTreeItem[];
+        const itemB = notes.find(n => n.resource.uri.isEqual(noteB.uri))!;
+        const itemC = notes.find(n => n.resource.uri.isEqual(noteC.uri))!;
+
+        expect(itemB.command).toMatchObject({
+          command: LIVE_PREVIEW_OPEN_RESOURCE_COMMAND,
+          arguments: [noteB.uri],
+        });
+        expect(itemC.command?.command).toBe('vscode.open');
+
+        const childrenB = (await provider.getChildren(
+          itemB
+        )) as ResourceRangeTreeItem[];
+        expect(childrenB[0].command?.command).toBe(
+          LIVE_PREVIEW_OPEN_RESOURCE_COMMAND
+        );
+
+        const childrenC = (await provider.getChildren(
+          itemC
+        )) as ResourceRangeTreeItem[];
+        expect(childrenC[0].command?.command).toBe('vscode.open');
+      } finally {
+        reg.dispose();
+      }
+    });
+
+    it('keeps routing .md items to Live Preview when Graph panel is focused and provider.target has a Live Preview session', async () => {
+      vi.spyOn(window.tabGroups, 'activeTabGroup', 'get').mockReturnValue({
+        activeTab: {
+          input: { viewType: 'foam-graph' },
+          label: 'Foam Graph',
+        },
+        tabs: [],
+      } as any);
+      const reg = registerLivePreviewNavigation({
+        hasSession: uri => uri.isEqual(noteA.uri),
+        openAndReveal: async () => {},
+      });
+
+      try {
+        provider.target = noteA.uri;
+        await provider.refresh();
+        const notes = (await provider.getChildren()) as ResourceTreeItem[];
+        const itemB = notes.find(n => n.resource.uri.isEqual(noteB.uri))!;
+        const itemC = notes.find(n => n.resource.uri.isEqual(noteC.uri))!;
+
+        expect(itemB.command).toMatchObject({
+          command: LIVE_PREVIEW_OPEN_RESOURCE_COMMAND,
+          arguments: [noteB.uri],
+        });
+        expect(itemC.command).toMatchObject({
+          command: LIVE_PREVIEW_OPEN_RESOURCE_COMMAND,
+          arguments: [noteC.uri],
+        });
+        const childrenB = (await provider.getChildren(
+          itemB
+        )) as ResourceRangeTreeItem[];
+        expect(childrenB[0].command).toMatchObject({
+          command: LIVE_PREVIEW_OPEN_RESOURCE_COMMAND,
+          arguments: [noteB.uri, childrenB[0].range],
+        });
+      } finally {
+        reg.dispose();
+      }
+
+      // Native TextEditor target (no Live Preview session) while Graph is focused keeps vscode.open.
+      provider.target = noteA.uri;
+      await provider.refresh();
+      const nativeNotes = (await provider.getChildren()) as ResourceTreeItem[];
+      const nativeB = nativeNotes.find(n => n.resource.uri.isEqual(noteB.uri))!;
+      expect(nativeB.command?.command).toBe('vscode.open');
+    });
   });
 });
