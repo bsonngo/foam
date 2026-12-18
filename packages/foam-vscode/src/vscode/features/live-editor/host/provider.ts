@@ -25,7 +25,8 @@ type ResolveEmbed = (
 
 type OpenLink = (
   document: vscode.TextDocument,
-  position: TextPosition
+  position: TextPosition,
+  session?: { sessionId: string; signal: AbortSignal }
 ) => Promise<LinkOpenStatus>;
 
 function trackDocument(document: vscode.TextDocument) {
@@ -96,6 +97,7 @@ export class LivePreviewEditorProvider
     };
 
     const sessionId = `session-${++nextId}`;
+    const sessionAbort = new AbortController();
     const invalidation = createEmbedInvalidation(ids => {
       if (router.ready) {
         void webview.postMessage({
@@ -206,7 +208,13 @@ export class LivePreviewEditorProvider
       },
       invalidation.track,
       invalidation.untrack,
-      this.openLink ? position => this.openLink!(document, position) : undefined
+      this.openLink
+        ? position =>
+            this.openLink!(document, position, {
+              sessionId,
+              signal: sessionAbort.signal,
+            })
+        : undefined
     );
     const documentUri = fromVsCodeUri(document.uri);
     const revealHandle: RevealSessionHandle = {
@@ -265,6 +273,7 @@ export class LivePreviewEditorProvider
       });
     });
     const panelDisposal = webviewPanel.onDidDispose(() => {
+      sessionAbort.abort();
       unregisterReveal?.();
       router.dispose();
       invalidation.dispose();

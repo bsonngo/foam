@@ -4,6 +4,10 @@ import type { Foam } from '@foam/core';
 import { LivePreviewEditorProvider } from './host/provider';
 import { createRevealCoordinator } from './host/editor-reveal';
 import { createLinkNavigator } from './host/link-navigator';
+import {
+  createAmbiguousLinkPicker,
+  type AmbiguousLinkPickItem,
+} from './host/ambiguous-link-picker';
 import { createNoteEmbedResolver } from './host/note-embed-resolver';
 import { readBoundedMarkdown } from './host/bounded-markdown-reader';
 
@@ -26,49 +30,86 @@ export default async function liveEditor(
         foam: Foam;
         resolve: ReturnType<typeof createNoteEmbedResolver>;
         openLink: ReturnType<typeof createLinkNavigator>;
+        ambiguousPicker: ReturnType<typeof createAmbiguousLinkPicker>;
       }>
     | undefined;
+  let activeAmbiguousPicker:
+    | ReturnType<typeof createAmbiguousLinkPicker>
+    | undefined;
   const getResolverState = () =>
-    (resolverState ??= foamPromise.then(foam => ({
-      foam,
-      openLink: createLinkNavigator({
+    (resolverState ??= foamPromise.then(foam => {
+      const ambiguousPicker = createAmbiguousLinkPicker({
         workspace: foam.workspace,
-        parser: foam.services.parser,
-        getOpenDocumentText: uri => {
-          const open = vscode.workspace.textDocuments.find(document =>
-            fromVsCodeUri(document.uri).isEqual(uri)
-          );
-          return open?.getText();
+        showPicker: async (items, options, signal) => {
+          if (signal.aborted) {
+            return undefined;
+          }
+          const tokenSource = new vscode.CancellationTokenSource();
+          const onAbort = () => tokenSource.cancel();
+          signal.addEventListener('abort', onAbort, { once: true });
+          try {
+            return await vscode.window.showQuickPick(
+              items as AmbiguousLinkPickItem[],
+              options,
+              tokenSource.token
+            );
+          } finally {
+            signal.removeEventListener('abort', onAbort);
+            tokenSource.dispose();
+          }
         },
-        openUri: (uri, range) => revealCoordinator.openAndReveal(uri, range),
-      }),
-      resolve: createNoteEmbedResolver({
-        workspace: foam.workspace,
-        readMarkdown: (uri, maxBytes) =>
-          readBoundedMarkdown(uri, foam.workspace.roots, maxBytes),
-        getOpenDocument: uri => {
-          const document = vscode.workspace.textDocuments.find(open =>
-            fromVsCodeUri(open.uri).isEqual(uri)
-          );
-          return document
-            ? {
-                uri,
-                getText: () => document.getText(),
-                isWithinLimit: (maxBytes: number) => {
-                  let length = 0;
-                  for (let line = 0; line < document.lineCount; line++) {
-                    length +=
-                      document.lineAt(line).range.end.character +
-                      (line ? 1 : 0);
-                    if (length > maxBytes) return false;
-                  }
-                  return true;
-                },
-              }
-            : undefined;
-        },
-      }),
-    })));
+      });
+      activeAmbiguousPicker = ambiguousPicker;
+      return {
+        foam,
+        ambiguousPicker,
+        openLink: createLinkNavigator({
+          workspace: foam.workspace,
+          parser: foam.services.parser,
+          getOpenDocumentText: uri => {
+            const open = vscode.workspace.textDocuments.find(document =>
+              fromVsCodeUri(document.uri).isEqual(uri)
+            );
+            return open?.getText();
+          },
+          exists: async uri => {
+            try {
+              await vscode.workspace.fs.stat(toVsCodeUri(uri));
+              return true;
+            } catch {
+              return false;
+            }
+          },
+          openUri: (uri, range) => revealCoordinator.openAndReveal(uri, range),
+        }),
+        resolve: createNoteEmbedResolver({
+          workspace: foam.workspace,
+          readMarkdown: (uri, maxBytes) =>
+            readBoundedMarkdown(uri, foam.workspace.roots, maxBytes),
+          getOpenDocument: uri => {
+            const document = vscode.workspace.textDocuments.find(open =>
+              fromVsCodeUri(open.uri).isEqual(uri)
+            );
+            return document
+              ? {
+                  uri,
+                  getText: () => document.getText(),
+                  isWithinLimit: (maxBytes: number) => {
+                    let length = 0;
+                    for (let line = 0; line < document.lineCount; line++) {
+                      length +=
+                        document.lineAt(line).range.end.character +
+                        (line ? 1 : 0);
+                      if (length > maxBytes) return false;
+                    }
+                    return true;
+                  },
+                }
+              : undefined;
+          },
+        }),
+      };
+    }));
 
   const provider = new LivePreviewEditorProvider(
     context.extensionUri,
@@ -112,19 +153,49 @@ export default async function liveEditor(
         for (const listener of listeners) listener.dispose();
       });
     },
-    async (document, position) => {
-      const { openLink } = await getResolverState();
+    async (document, position, session) => {
+      const { openLink, ambiguousPicker } = await getResolverState();
+      const capturedVersion = document.version;
+      const capturedUri = fromVsCodeUri(document.uri);
       return openLink(
-        fromVsCodeUri(document.uri),
+        capturedUri,
         document.getText(),
-        position
+        position,
+        session
+          ? ambiguousContext => {
+              ambiguousPicker.schedule({
+                sessionId: session.sessionId,
+                sessionSignal: session.signal,
+                sourceVersion: capturedVersion,
+                isSourceValid: () =>
+                  !document.isClosed && document.version === capturedVersion,
+                watchSourceChange: onChange => {
+                  const sub = vscode.workspace.onDidChangeTextDocument(
+                    event => {
+                      if (
+                        event.document === document &&
+                        event.contentChanges.length > 0
+                      ) {
+                        onChange();
+                      }
+                    }
+                  );
+                  return () => sub.dispose();
+                },
+                context: ambiguousContext,
+              });
+            }
+          : undefined
       );
     },
     revealCoordinator
   );
 
   context.subscriptions.push(
-    new vscode.Disposable(() => revealCoordinator.dispose()),
+    new vscode.Disposable(() => {
+      activeAmbiguousPicker?.dispose();
+      revealCoordinator.dispose();
+    }),
     vscode.window.registerCustomEditorProvider(
       'foam.livePreviewEditor',
       provider,

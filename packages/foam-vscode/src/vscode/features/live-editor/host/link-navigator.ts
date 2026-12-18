@@ -6,6 +6,18 @@ import type {
   TextRange,
 } from '../shared/protocol';
 
+export interface AmbiguousLinkContext {
+  sourceUri: URI;
+  linkRange: TextRange;
+  rawTarget: string;
+  fragment: { section: string; blockId: string };
+  candidates: readonly Resource[];
+  openCandidate(
+    selectedUri: URI,
+    canProceed?: () => boolean
+  ): Promise<LinkOpenStatus>;
+}
+
 export interface LinkNavigatorDependencies {
   workspace: FoamWorkspace;
   parser: ResourceParser;
@@ -13,6 +25,8 @@ export interface LinkNavigatorDependencies {
   getOpenDocumentText?(
     uri: URI
   ): string | undefined | Promise<string | undefined>;
+  exists?(uri: URI): boolean | Promise<boolean>;
+  onAmbiguousLink?(context: AmbiguousLinkContext): void;
 }
 
 const SELF_MD_FRAGMENT_LINK =
@@ -248,16 +262,87 @@ function resolveBlockRange(
   return { status: 'missing' };
 }
 
+function uriKey(uri: URI): string {
+  const plain = uri.asPlain();
+  const path =
+    plain.path.length >= 3 && plain.path[2] === ':'
+      ? plain.path.toLowerCase()
+      : plain.path;
+  return `${plain.scheme}://${plain.authority}${path}`;
+}
+
+function deduplicateResources(resources: readonly Resource[]): Resource[] {
+  const seen = new Set<string>();
+  const unique: Resource[] = [];
+  for (const resource of resources) {
+    const key = uriKey(resource.uri);
+    if (!seen.has(key)) {
+      seen.add(key);
+      unique.push(resource);
+    }
+  }
+  return unique;
+}
+
 export function createLinkNavigator({
   workspace,
   parser,
   openUri,
   getOpenDocumentText,
+  exists,
+  onAmbiguousLink,
 }: LinkNavigatorDependencies) {
+  async function resolveFragmentForTarget(
+    targetResource: Resource,
+    options: {
+      hasTarget: boolean;
+      section: string;
+      blockId: string;
+      linkType: 'wikilink' | 'link';
+    },
+    canProceed?: () => boolean
+  ): Promise<
+    | { ok: true; range?: TextRange }
+    | { ok: false; status: 'ambiguous' | 'stale' | 'error' }
+  > {
+    let parsedTarget = targetResource;
+    if (options.hasTarget && getOpenDocumentText) {
+      try {
+        const openText = await getOpenDocumentText(
+          targetResource.uri.asPlain()
+        );
+        if (canProceed && !canProceed()) {
+          return { ok: false, status: 'stale' };
+        }
+        if (typeof openText === 'string') {
+          parsedTarget = parser.parse(targetResource.uri.asPlain(), openText);
+        }
+      } catch {
+        return { ok: false, status: 'error' };
+      }
+    }
+
+    const resolution = options.blockId
+      ? resolveBlockRange(parsedTarget, options.blockId)
+      : resolveSectionRange(
+          parsedTarget,
+          options.section,
+          options.linkType === 'link'
+        );
+    if (resolution.status === 'ambiguous') {
+      return { ok: false, status: 'ambiguous' };
+    }
+    return {
+      ok: true,
+      range: resolution.status === 'found' ? resolution.range : undefined,
+    };
+  }
+
   return async function openLink(
     sourceUri: URI,
     text: string,
-    position: TextPosition
+    position: TextPosition,
+    onAmbiguous?: (context: AmbiguousLinkContext) => void
   ): Promise<LinkOpenStatus> {
     if (
       !sourceUri.isMarkdown() ||
@@ -321,16 +406,107 @@ export function createLinkNavigator({
         if (target.split('/').includes('..')) {
           return 'unsupported';
         }
-        const byIdentifier = workspace
-          .listByIdentifier(target)
-          .filter(resource => resource.uri.isMarkdown());
-        const candidates = byIdentifier.length
+        const byIdentifier = deduplicateResources(
+          workspace.listByIdentifier(target)
+        );
+        const rawCandidates = byIdentifier.length
           ? byIdentifier
-          : workspace
-              .listByDirectoryIdentifier(target)
-              .filter(resource => resource.uri.isMarkdown());
-        if (candidates.length > 1) {
-          return 'ambiguous';
+          : deduplicateResources(workspace.listByDirectoryIdentifier(target));
+        if (rawCandidates.length > 1) {
+          const permittedCandidates = rawCandidates.filter(
+            resource =>
+              resource.uri.isMarkdown() &&
+              isPermittedUri(resource.uri, workspace)
+          );
+          if (permittedCandidates.length > 1) {
+            const notify = onAmbiguous ?? onAmbiguousLink;
+            if (notify) {
+              const allowedKeys = new Set(
+                permittedCandidates.map(resource => uriKey(resource.uri))
+              );
+              const linkRange = toTextRange(link!.range);
+              notify({
+                sourceUri: sourceUri.asPlain(),
+                linkRange,
+                rawTarget: target,
+                fragment: { section, blockId },
+                candidates: permittedCandidates,
+                openCandidate: async (selectedUri, canProceed) => {
+                  if (canProceed && !canProceed()) {
+                    return 'stale';
+                  }
+                  const plainSelected = selectedUri.asPlain();
+                  const selectedKey = uriKey(plainSelected);
+                  if (!allowedKeys.has(selectedKey)) {
+                    return 'unsupported';
+                  }
+                  const current = workspace.find(plainSelected);
+                  if (
+                    !current ||
+                    !current.uri.asPlain().isEqual(plainSelected)
+                  ) {
+                    return 'missing';
+                  }
+                  if (
+                    !current.uri.isMarkdown() ||
+                    !isPermittedUri(current.uri, workspace)
+                  ) {
+                    return 'unsupported';
+                  }
+                  if (exists) {
+                    let filePresent = false;
+                    try {
+                      filePresent = await exists(current.uri.asPlain());
+                    } catch {
+                      return 'error';
+                    }
+                    if (!filePresent) {
+                      return 'missing';
+                    }
+                  }
+                  if (canProceed && !canProceed()) {
+                    return 'stale';
+                  }
+
+                  let candidateRange: TextRange | undefined;
+                  if (hasFragment) {
+                    const fragmentResult = await resolveFragmentForTarget(
+                      current,
+                      { hasTarget: true, section, blockId, linkType },
+                      canProceed
+                    );
+                    if (!fragmentResult.ok) {
+                      return fragmentResult.status;
+                    }
+                    candidateRange = fragmentResult.range;
+                  }
+
+                  if (canProceed && !canProceed()) {
+                    return 'stale';
+                  }
+                  const latest = workspace.find(plainSelected);
+                  if (!latest || !latest.uri.asPlain().isEqual(plainSelected)) {
+                    return 'missing';
+                  }
+                  if (
+                    !latest.uri.isMarkdown() ||
+                    !isPermittedUri(latest.uri, workspace)
+                  ) {
+                    return 'unsupported';
+                  }
+                  try {
+                    await openUri(latest.uri.asPlain(), candidateRange);
+                    return 'opened';
+                  } catch {
+                    return 'error';
+                  }
+                },
+              });
+            }
+            return 'ambiguous';
+          }
+          // Raw Foam lookup was ambiguous; never silently auto-open a remaining candidate.
+          return permittedCandidates.length === 1 ? 'ambiguous' : 'unsupported';
         }
       } else if (escapesWorkspace(target, sourceUri, workspace)) {
         return 'unsupported';
@@ -359,29 +535,16 @@ export function createLinkNavigator({
 
     let revealRange: TextRange | undefined;
     if (hasFragment) {
-      let parsedTarget = targetResource;
-      if (target && getOpenDocumentText) {
-        try {
-          const openText = await getOpenDocumentText(
-            targetResource.uri.asPlain()
-          );
-          if (typeof openText === 'string') {
-            parsedTarget = parser.parse(targetResource.uri.asPlain(), openText);
-          }
-        } catch {
-          return 'error';
-        }
+      const fragmentResult = await resolveFragmentForTarget(targetResource, {
+        hasTarget: Boolean(target),
+        section,
+        blockId,
+        linkType,
+      });
+      if (!fragmentResult.ok) {
+        return fragmentResult.status;
       }
-
-      const resolution = blockId
-        ? resolveBlockRange(parsedTarget, blockId)
-        : resolveSectionRange(parsedTarget, section, linkType === 'link');
-      if (resolution.status === 'ambiguous') {
-        return 'ambiguous';
-      }
-      if (resolution.status === 'found') {
-        revealRange = resolution.range;
-      }
+      revealRange = fragmentResult.range;
       // If fragment is missing on an existing note, open the note without an incorrect reveal.
     }
 

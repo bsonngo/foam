@@ -8,6 +8,7 @@ import {
 import type { IDataStore } from '@foam/core';
 import type { TextRange } from '../../shared/protocol';
 import { createLinkNavigator } from '../link-navigator';
+import type { AmbiguousLinkContext } from '../link-navigator';
 
 interface OpenedTarget {
   uri: URI;
@@ -465,6 +466,318 @@ describe('link navigator (P05-S1a)', () => {
         character: 4,
       })
     ).toBe('unsupported');
+    expect(opened).toEqual([]);
+  });
+});
+
+describe('link navigator ambiguous links (P05-S1b-C)', () => {
+  it('invokes onAmbiguous with deterministically ordered candidates and never opens arbitrarily', async () => {
+    const { root, opened, openLink } = setupWorkspace({
+      'p05-s1b-c-source.md': 'See [[p05-s1b-c-dup]].',
+      'zeta/p05-s1b-c-dup.md': '# Dup',
+      'alpha/p05-s1b-c-dup.md': '# Dup',
+    });
+
+    const contexts: AmbiguousLinkContext[] = [];
+    const status = await openLink(
+      root.joinPath('p05-s1b-c-source.md'),
+      'See [[p05-s1b-c-dup]].',
+      { line: 0, character: 8 },
+      ctx => {
+        contexts.push(ctx);
+      }
+    );
+
+    expect(status).toBe('ambiguous');
+    expect(opened).toEqual([]);
+    expect(contexts).toHaveLength(1);
+    const ctx = contexts[0];
+    expect(ctx.rawTarget).toBe('p05-s1b-c-dup');
+    expect(ctx.candidates.map(c => c.uri.path)).toEqual([
+      '/workspace/alpha/p05-s1b-c-dup.md',
+      '/workspace/zeta/p05-s1b-c-dup.md',
+    ]);
+
+    expect(await ctx.openCandidate(ctx.candidates[1].uri)).toBe('opened');
+    expect(opened.map(o => o.uri.path)).toEqual([
+      '/workspace/zeta/p05-s1b-c-dup.md',
+    ]);
+  });
+
+  it('invokes onAmbiguous for ambiguous directory index candidates', async () => {
+    const { root, opened, openLink } = setupWorkspace({
+      'p05-s1b-c-dir-source.md': 'See [[p05-s1b-c-topic]].',
+      'team-b/p05-s1b-c-topic/index.md': '# Topic B',
+      'team-a/p05-s1b-c-topic/index.md': '# Topic A',
+    });
+
+    let captured: AmbiguousLinkContext | undefined;
+    const status = await openLink(
+      root.joinPath('p05-s1b-c-dir-source.md'),
+      'See [[p05-s1b-c-topic]].',
+      { line: 0, character: 10 },
+      ctx => {
+        captured = ctx;
+      }
+    );
+
+    expect(status).toBe('ambiguous');
+    expect(opened).toEqual([]);
+    expect(captured?.candidates.map(c => c.uri.path)).toEqual([
+      '/workspace/team-a/p05-s1b-c-topic/index.md',
+      '/workspace/team-b/p05-s1b-c-topic/index.md',
+    ]);
+
+    expect(await captured!.openCandidate(captured!.candidates[0].uri)).toBe(
+      'opened'
+    );
+    expect(opened.map(o => o.uri.path)).toEqual([
+      '/workspace/team-a/p05-s1b-c-topic/index.md',
+    ]);
+  });
+
+  it('bypasses onAmbiguous for explicit unambiguous paths', async () => {
+    const { root, opened, openLink } = setupWorkspace({
+      'p05-s1b-c-explicit.md':
+        '[[alpha/p05-s1b-c-dup]] [Rel](beta/p05-s1b-c-dup.md) [[./alpha/p05-s1b-c-dup]]',
+      'alpha/p05-s1b-c-dup.md': '# Alpha',
+      'beta/p05-s1b-c-dup.md': '# Beta',
+    });
+    const text =
+      '[[alpha/p05-s1b-c-dup]] [Rel](beta/p05-s1b-c-dup.md) [[./alpha/p05-s1b-c-dup]]';
+    let ambiguousCalls = 0;
+
+    for (const needle of [
+      'alpha/p05-s1b-c-dup',
+      'Rel',
+      './alpha/p05-s1b-c-dup',
+    ]) {
+      const status = await openLink(
+        root.joinPath('p05-s1b-c-explicit.md'),
+        text,
+        { line: 0, character: text.indexOf(needle) + 1 },
+        () => {
+          ambiguousCalls++;
+        }
+      );
+      expect(status).toBe('opened');
+    }
+
+    expect(ambiguousCalls).toBe(0);
+    expect(opened.map(o => o.uri.path)).toEqual([
+      '/workspace/alpha/p05-s1b-c-dup.md',
+      '/workspace/beta/p05-s1b-c-dup.md',
+      '/workspace/alpha/p05-s1b-c-dup.md',
+    ]);
+  });
+
+  it('does not silently auto-open the last remaining candidate when filtering an ambiguous result', async () => {
+    const { root, workspace, parser, opened, openLink } = setupWorkspace({
+      'p05-s1b-c-filter.md': 'See [[p05-s1b-c-mixed]].',
+      'inside/p05-s1b-c-mixed.md': '# Inside',
+    });
+    // Add an out-of-workspace markdown resource with the same basename.
+    workspace.set(
+      parser.parse(URI.file('/outside/p05-s1b-c-mixed.md'), '# Outside')
+    );
+
+    let ambiguousCalls = 0;
+    const status = await openLink(
+      root.joinPath('p05-s1b-c-filter.md'),
+      'See [[p05-s1b-c-mixed]].',
+      { line: 0, character: 10 },
+      () => {
+        ambiguousCalls++;
+      }
+    );
+
+    expect(status).toBe('ambiguous');
+    expect(ambiguousCalls).toBe(0);
+    expect(opened).toEqual([]);
+  });
+
+  it('reuses S1b-A fragment resolution (heading, block, dirty doc, missing, duplicate) on selected ambiguous candidate', async () => {
+    const alphaDisk = [
+      '# Alpha',
+      '',
+      '## Deep Section',
+      '',
+      'Body line.',
+      '',
+      '### Nested',
+      '',
+      'Nested body.',
+      '',
+      '## Sibling',
+      '',
+      'Not included.',
+    ].join('\n');
+    const betaDisk = '# Beta\n\nOld body.\n';
+    const betaDirty = [
+      '# Beta',
+      '',
+      '## Dirty Heading',
+      '',
+      'Dirty block paragraph ^p05-blk-1',
+      '',
+      '## Dup Heading',
+      '',
+      '## Dup Heading',
+      '',
+      'First ^p05-dup-blk',
+      '',
+      'Second ^p05-dup-blk',
+    ].join('\n');
+    const sourceText = [
+      '[[p05-s1b-c-frag#Deep Section]]',
+      '[[p05-s1b-c-frag#Dirty Heading]]',
+      '[[p05-s1b-c-frag#^p05-blk-1]]',
+      '[[p05-s1b-c-frag#Missing Section]]',
+      '[[p05-s1b-c-frag#Dup Heading]]',
+      '[[p05-s1b-c-frag#^p05-dup-blk]]',
+    ].join(' ');
+
+    const { root, opened, openLink } = setupWorkspace(
+      {
+        'p05-s1b-c-frag-src.md': sourceText,
+        'alpha/p05-s1b-c-frag.md': alphaDisk,
+        'beta/p05-s1b-c-frag.md': betaDisk,
+      },
+      {
+        'beta/p05-s1b-c-frag.md': betaDirty,
+      }
+    );
+
+    const pickAndOpen = async (needle: string, index: number) => {
+      let ctx: AmbiguousLinkContext | undefined;
+      const status = await openLink(
+        root.joinPath('p05-s1b-c-frag-src.md'),
+        sourceText,
+        { line: 0, character: sourceText.indexOf(needle) + 2 },
+        c => {
+          ctx = c;
+        }
+      );
+      expect(status).toBe('ambiguous');
+      expect(ctx).toBeDefined();
+      return ctx!.openCandidate(ctx!.candidates[index].uri);
+    };
+
+    // Valid heading on alpha (index 0) -> full Section.range
+    expect(await pickAndOpen('Deep Section', 0)).toBe('opened');
+    expect(opened[0]).toEqual({
+      uri: root.joinPath('alpha/p05-s1b-c-frag.md'),
+      range: {
+        start: { line: 2, character: 0 },
+        end: { line: 10, character: 0 },
+      },
+    });
+
+    // Dirty heading on beta (index 1)
+    expect(await pickAndOpen('Dirty Heading', 1)).toBe('opened');
+    expect(opened[1].uri.path).toBe('/workspace/beta/p05-s1b-c-frag.md');
+    expect(opened[1].range?.start.line).toBe(2);
+
+    // Dirty block on beta (index 1)
+    expect(await pickAndOpen('^p05-blk-1', 1)).toBe('opened');
+    expect(opened[2].uri.path).toBe('/workspace/beta/p05-s1b-c-frag.md');
+    expect(opened[2].range?.start.line).toBe(4);
+    expect(opened[2].range?.end.line).toBe(4);
+
+    // Missing fragment on alpha (index 0) -> opens without reveal
+    expect(await pickAndOpen('Missing Section', 0)).toBe('opened');
+    expect(opened[3]).toEqual({
+      uri: root.joinPath('alpha/p05-s1b-c-frag.md'),
+      range: undefined,
+    });
+
+    // Duplicate heading and duplicate block ID on beta -> 'ambiguous', no open/reveal
+    expect(await pickAndOpen('Dup Heading', 1)).toBe('ambiguous');
+    expect(await pickAndOpen('^p05-dup-blk', 1)).toBe('ambiguous');
+    expect(opened).toHaveLength(4);
+  });
+
+  it('rejects candidates not in the original set, deleted/renamed candidates, or cancellation during async validation', async () => {
+    const root = URI.file('/workspace');
+    const parser = createMarkdownParser();
+    const files: Record<string, string> = {
+      'p05-s1b-c-reval.md': '[[p05-s1b-c-cand]]',
+      'a/p05-s1b-c-cand.md': '# A',
+      'b/p05-s1b-c-cand.md': '# B',
+      'c/other.md': '# Other',
+    };
+    const dataStore: IDataStore = {
+      list: async () => Object.keys(files).map(p => root.joinPath(p)),
+      read: async (uri: URI) =>
+        files[uri.path.replace(/^\/workspace\//, '')] ?? null,
+      write: async () => {},
+      delete: async () => {},
+      move: async () => {},
+      exists: async (uri: URI) =>
+        Object.hasOwn(files, uri.path.replace(/^\/workspace\//, '')),
+    };
+    const workspace = new FoamWorkspace([root], '.md');
+    workspace.registerProvider(new MarkdownResourceProvider(dataStore, parser));
+    for (const [rel, content] of Object.entries(files)) {
+      workspace.set(parser.parse(root.joinPath(rel), content));
+    }
+
+    const opened: OpenedTarget[] = [];
+    let releaseExists: ((value: boolean) => void) | undefined;
+    let existsCalls = 0;
+    const openLink = createLinkNavigator({
+      workspace,
+      parser,
+      exists: async () => {
+        existsCalls++;
+        if (releaseExists) {
+          return new Promise<boolean>(resolve => {
+            releaseExists = resolve;
+          });
+        }
+        return true;
+      },
+      openUri: async (uri, range) => {
+        opened.push({ uri, range });
+      },
+    });
+
+    let captured: AmbiguousLinkContext | undefined;
+    await openLink(
+      root.joinPath('p05-s1b-c-reval.md'),
+      '[[p05-s1b-c-cand]]',
+      { line: 0, character: 5 },
+      c => {
+        captured = c;
+      }
+    );
+
+    // 1. URI not in original candidate set is rejected
+    expect(await captured!.openCandidate(root.joinPath('c/other.md'))).toBe(
+      'unsupported'
+    );
+    expect(
+      await captured!.openCandidate(URI.file('/outside/p05-s1b-c-cand.md'))
+    ).toBe('unsupported');
+
+    // 2. Candidate deleted/renamed from workspace before open is rejected
+    workspace.delete(root.joinPath('a/p05-s1b-c-cand.md'));
+    expect(
+      await captured!.openCandidate(root.joinPath('a/p05-s1b-c-cand.md'))
+    ).toBe('missing');
+
+    // 3. Cancellation occurring during awaited exists() blocks navigation
+    let stillValid = true;
+    releaseExists = () => {};
+    const pendingOpen = captured!.openCandidate(
+      root.joinPath('b/p05-s1b-c-cand.md'),
+      () => stillValid
+    );
+    await Promise.resolve();
+    stillValid = false;
+    releaseExists(true);
+    expect(await pendingOpen).toBe('stale');
+    expect(existsCalls).toBe(1);
     expect(opened).toEqual([]);
   });
 });
