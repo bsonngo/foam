@@ -8,7 +8,7 @@ import { isDragSelecting } from './drag-selection';
 const MAX_CLICK_DRAG_DISTANCE = 4;
 
 const IGNORED_TARGET_SELECTOR =
-  '.foam-note-embed, .foam-math-block, .foam-mermaid, .foam-image, .foam-media, .foam-media-link, button, input, select, textarea';
+  '.foam-note-embed, .foam-math-block, .foam-mermaid, .foam-image, .foam-media, .foam-media-link, .cm-tooltip-autocomplete, button, input, select, textarea';
 
 const EXCLUDED_ANCESTORS = new Set([
   'FencedCode',

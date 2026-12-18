@@ -1,15 +1,24 @@
 import * as vscode from 'vscode';
 import { fromVsCodeUri, toVsCodeUri } from '../../utils/vsc-utils';
+import { Config } from '@foam/core';
 import type { Foam } from '@foam/core';
-import { LivePreviewEditorProvider } from './host/provider';
+import {
+  LivePreviewEditorProvider,
+  openMediaViewerPanel,
+  resolveMediaResource,
+} from './host/provider';
 import { createRevealCoordinator } from './host/editor-reveal';
 import { createLinkNavigator } from './host/link-navigator';
+import { createCompletionProvider } from './host/completion-provider';
+import { MediaResolveError } from './host/media-errors';
 import {
   createAmbiguousLinkPicker,
   type AmbiguousLinkPickItem,
 } from './host/ambiguous-link-picker';
 import { createNoteEmbedResolver } from './host/note-embed-resolver';
 import { readBoundedMarkdown } from './host/bounded-markdown-reader';
+
+const MEDIA_VIEWER_EXTENSIONS = new Set(['.mp4', '.mp3', '.wav', '.ogg']);
 
 export default async function liveEditor(
   context: vscode.ExtensionContext,
@@ -31,6 +40,7 @@ export default async function liveEditor(
         resolve: ReturnType<typeof createNoteEmbedResolver>;
         openLink: ReturnType<typeof createLinkNavigator>;
         ambiguousPicker: ReturnType<typeof createAmbiguousLinkPicker>;
+        provideCompletion: ReturnType<typeof createCompletionProvider>;
       }>
     | undefined;
   let activeAmbiguousPicker:
@@ -63,6 +73,16 @@ export default async function liveEditor(
       return {
         foam,
         ambiguousPicker,
+        provideCompletion: createCompletionProvider({
+          workspace: foam.workspace,
+          graph: foam.graph,
+          getOptions: () => ({
+            labelStyle: Config.getCompletionLabel(),
+            useAlias: Config.getCompletionUseAlias(),
+            linkFormat: Config.getCompletionLinkFormat(),
+            directoryMode: Config.getLinksDirectoryMode(),
+          }),
+        }),
         openLink: createLinkNavigator({
           workspace: foam.workspace,
           parser: foam.services.parser,
@@ -80,7 +100,49 @@ export default async function liveEditor(
               return false;
             }
           },
-          openUri: (uri, range) => revealCoordinator.openAndReveal(uri, range),
+          openUri: async (uri, range) => {
+            const plain = uri.asPlain();
+            if (plain.isMarkdown()) {
+              await revealCoordinator.openAndReveal(plain, range);
+              return;
+            }
+            const vsUri = toVsCodeUri(plain);
+            if (
+              MEDIA_VIEWER_EXTENSIONS.has(plain.getExtension().toLowerCase())
+            ) {
+              const folder = vscode.workspace.getWorkspaceFolder(vsUri);
+              const otherFolders = (vscode.workspace.workspaceFolders ?? [])
+                .filter(
+                  other => other.uri.toString() !== folder?.uri.toString()
+                )
+                .map(other => other.uri);
+              const destination = encodeURIComponent(plain.getBasename());
+              try {
+                const result = await resolveMediaResource(
+                  vsUri,
+                  folder?.uri,
+                  otherFolders,
+                  destination,
+                  new AbortController().signal
+                );
+                openMediaViewerPanel(result, plain.getBasename());
+                return;
+              } catch (error) {
+                if (
+                  error instanceof MediaResolveError &&
+                  error.code === 'FILE_TOO_LARGE' &&
+                  folder &&
+                  foam.workspace.find(plain)?.uri.asPlain().isEqual(plain)
+                ) {
+                  await vscode.workspace.fs.stat(vsUri);
+                  await vscode.commands.executeCommand('vscode.open', vsUri);
+                  return;
+                }
+                throw error;
+              }
+            }
+            await vscode.commands.executeCommand('vscode.open', vsUri);
+          },
         }),
         resolve: createNoteEmbedResolver({
           workspace: foam.workspace,
@@ -188,7 +250,15 @@ export default async function liveEditor(
           : undefined
       );
     },
-    revealCoordinator
+    revealCoordinator,
+    async (document, position) => {
+      const { provideCompletion } = await getResolverState();
+      return provideCompletion(
+        fromVsCodeUri(document.uri),
+        document.getText(),
+        position
+      );
+    }
   );
 
   context.subscriptions.push(

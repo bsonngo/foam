@@ -58,6 +58,14 @@ function isPermittedUri(uri: URI, workspace: FoamWorkspace): boolean {
   return workspace.roots.some(root => isWithinRoot(uri, root));
 }
 
+function isSupportedTarget(resource: Resource): boolean {
+  return (
+    resource.uri.isMarkdown() ||
+    resource.type === 'image' ||
+    resource.type === 'attachment'
+  );
+}
+
 function isValidPosition(text: string, position: TextPosition): boolean {
   if (
     !Number.isSafeInteger(position.line) ||
@@ -415,7 +423,7 @@ export function createLinkNavigator({
         if (rawCandidates.length > 1) {
           const permittedCandidates = rawCandidates.filter(
             resource =>
-              resource.uri.isMarkdown() &&
+              isSupportedTarget(resource) &&
               isPermittedUri(resource.uri, workspace)
           );
           if (permittedCandidates.length > 1) {
@@ -448,7 +456,7 @@ export function createLinkNavigator({
                     return 'missing';
                   }
                   if (
-                    !current.uri.isMarkdown() ||
+                    !isSupportedTarget(current) ||
                     !isPermittedUri(current.uri, workspace)
                   ) {
                     return 'unsupported';
@@ -469,7 +477,7 @@ export function createLinkNavigator({
                   }
 
                   let candidateRange: TextRange | undefined;
-                  if (hasFragment) {
+                  if (hasFragment && current.uri.isMarkdown()) {
                     const fragmentResult = await resolveFragmentForTarget(
                       current,
                       { hasTarget: true, section, blockId, linkType },
@@ -489,7 +497,7 @@ export function createLinkNavigator({
                     return 'missing';
                   }
                   if (
-                    !latest.uri.isMarkdown() ||
+                    !isSupportedTarget(latest) ||
                     !isPermittedUri(latest.uri, workspace)
                   ) {
                     return 'unsupported';
@@ -527,14 +535,25 @@ export function createLinkNavigator({
       if (!found) {
         return 'missing';
       }
-      if (!found.uri.isMarkdown() || !isPermittedUri(found.uri, workspace)) {
+      if (!isSupportedTarget(found) || !isPermittedUri(found.uri, workspace)) {
         return 'unsupported';
+      }
+      if (!found.uri.isMarkdown() && exists) {
+        let filePresent = false;
+        try {
+          filePresent = await exists(found.uri.asPlain());
+        } catch {
+          return 'error';
+        }
+        if (!filePresent) {
+          return 'missing';
+        }
       }
       targetResource = found;
     }
 
     let revealRange: TextRange | undefined;
-    if (hasFragment) {
+    if (hasFragment && targetResource.uri.isMarkdown()) {
       const fragmentResult = await resolveFragmentForTarget(targetResource, {
         hasTarget: Boolean(target),
         section,

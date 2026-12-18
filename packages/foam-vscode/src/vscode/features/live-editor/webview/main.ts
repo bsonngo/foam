@@ -242,6 +242,39 @@ if (!sessionId) {
           console.warn('[foam.live-editor] link.open failed', error);
         });
       }
+    },
+    async (position, doc, signal) => {
+      if (disposed || signal.aborted) {
+        return null;
+      }
+      const revision = await sync.waitForSyncedRevision(signal);
+      if (
+        !revision ||
+        signal.aborted ||
+        disposed ||
+        !editor.view.state.doc.eq(doc)
+      ) {
+        return null;
+      }
+      try {
+        const result = await rpc.request('completion.provide', {
+          revision,
+          position,
+        });
+        const now = sync.currentRevision;
+        if (
+          signal.aborted ||
+          disposed ||
+          !now ||
+          !sameRevision(now, revision) ||
+          !editor.view.state.doc.eq(doc)
+        ) {
+          return null;
+        }
+        return result;
+      } catch {
+        return null;
+      }
     }
   );
   container.prepend(createEditorMenu(editor, controls.signal));

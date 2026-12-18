@@ -1,6 +1,7 @@
 import type { URI } from '@foam/core';
 import { PROTOCOL_VERSION, RPC_CHANNEL } from '../shared/protocol';
 import type {
+  CompletionProvideResult,
   LinkOpenStatus,
   MediaResult,
   NoteEmbedRpcResult,
@@ -45,7 +46,10 @@ export function createRpcRouter(
   openEmbedTarget?: (uri: URI) => Promise<void>,
   trackEmbed?: (id: string) => (target?: URI) => void,
   untrackEmbed?: (id: string) => void,
-  openLink?: (position: TextPosition) => Promise<LinkOpenStatus>
+  openLink?: (position: TextPosition) => Promise<LinkOpenStatus>,
+  provideCompletion?: (
+    position: TextPosition
+  ) => Promise<CompletionProvideResult>
 ) {
   let disposed = false;
   let ready = false;
@@ -112,7 +116,8 @@ export function createRpcRouter(
             (method === 'embed.resolve' ||
               method === 'embed.open' ||
               method === 'embed.unsubscribe' ||
-              method === 'link.open') &&
+              method === 'link.open' ||
+              method === 'completion.provide') &&
             !ready
           ) {
             return failure({
@@ -304,6 +309,42 @@ export function createRpcRouter(
                 result: { status: disposed ? 'stale' : status },
               };
             }
+            case 'completion.provide': {
+              let currentRevision;
+              try {
+                currentRevision = document.getSnapshot().revision;
+              } catch {
+                return {
+                  ...response,
+                  method,
+                  ok: true,
+                  result: { status: 'stale' },
+                };
+              }
+              if (!sameRevision(request.params.revision, currentRevision)) {
+                return {
+                  ...response,
+                  method,
+                  ok: true,
+                  result: { status: 'stale' },
+                };
+              }
+              if (!provideCompletion) {
+                return {
+                  ...response,
+                  method,
+                  ok: true,
+                  result: { status: 'error' },
+                };
+              }
+              const result = await provideCompletion(request.params.position);
+              return {
+                ...response,
+                method,
+                ok: true,
+                result: disposed ? { status: 'stale' } : result,
+              };
+            }
           }
         } catch (error) {
           if (
@@ -338,6 +379,14 @@ export function createRpcRouter(
             return {
               ...response,
               method: 'link.open',
+              ok: true,
+              result: { status: 'error' },
+            };
+          }
+          if (request.method === 'completion.provide') {
+            return {
+              ...response,
+              method: 'completion.provide',
               ok: true,
               result: { status: 'error' },
             };

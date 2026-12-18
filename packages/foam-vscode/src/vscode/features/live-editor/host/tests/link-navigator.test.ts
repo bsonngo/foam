@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AttachmentResourceProvider,
   createMarkdownParser,
+  defaultAttachmentExtensions,
   FoamWorkspace,
   MarkdownResourceProvider,
   URI,
@@ -779,5 +781,206 @@ describe('link navigator ambiguous links (P05-S1b-C)', () => {
     expect(await pendingOpen).toBe('stale');
     expect(existsCalls).toBe(1);
     expect(opened).toEqual([]);
+  });
+});
+
+describe('link navigator media & attachments (P05-S2a follow-up)', () => {
+  function setupMediaWorkspace(
+    markdownFiles: Record<string, string>,
+    mediaFiles: string[],
+    options: { exists?: (uri: URI) => boolean | Promise<boolean> } = {}
+  ) {
+    const root = URI.file('/workspace');
+    const parser = createMarkdownParser();
+    const attachmentProvider = new AttachmentResourceProvider(
+      defaultAttachmentExtensions
+    );
+    const dataStore: IDataStore = {
+      list: async () => [
+        ...Object.keys(markdownFiles).map(p => root.joinPath(p)),
+        ...mediaFiles.map(p =>
+          p.startsWith('/') ? URI.file(p) : root.joinPath(p)
+        ),
+      ],
+      read: async (uri: URI) =>
+        markdownFiles[uri.path.replace(/^\/workspace\//, '')] ?? null,
+      write: async () => {},
+      delete: async () => {},
+      move: async () => {},
+      exists: async (uri: URI) => {
+        const rel = uri.path.replace(/^\/workspace\//, '');
+        return Object.hasOwn(markdownFiles, rel) || mediaFiles.includes(rel);
+      },
+    };
+    const workspace = new FoamWorkspace([root], '.md');
+    workspace.registerProvider(new MarkdownResourceProvider(dataStore, parser));
+    workspace.registerProvider(attachmentProvider);
+    for (const [rel, content] of Object.entries(markdownFiles)) {
+      workspace.set(parser.parse(root.joinPath(rel), content));
+    }
+    for (const media of mediaFiles) {
+      const uri = media.startsWith('/')
+        ? URI.file(media)
+        : root.joinPath(media);
+      const isImg = /\.(png|jpe?g|gif|svg|webp)$/i.test(uri.path);
+      workspace.set({
+        uri,
+        type: isImg ? 'image' : 'attachment',
+        title: uri.getBasename(),
+        aliases: [],
+        properties: {},
+        sections: [],
+        blocks: [],
+        links: [],
+        tags: [],
+        footnotes: [],
+        tasks: [],
+      });
+    }
+    const opened: OpenedTarget[] = [];
+    const openLink = createLinkNavigator({
+      workspace,
+      parser,
+      exists: options.exists,
+      openUri: async (uri, range) => {
+        opened.push({ uri, range });
+      },
+    });
+    return { root, workspace, opened, openLink };
+  }
+
+  it('opens image and audio/video wikilinks and Markdown links including nested paths and spaces without fragment reveal', async () => {
+    const sourceText = [
+      '[[p05-pic.png]]',
+      '[[nested/photo.jpg]]',
+      '[Img](nested/photo.jpg)',
+      '[Spaced](<assets/my photo.png>)',
+      '[[assets/my photo.png]]',
+      '[[clip.mp4]]',
+      '[[song.mp3]]',
+      '[[tone.wav]]',
+      '[[demo.webm]]',
+      '[[p05-pic.png#ignored]]',
+    ].join(' ');
+    const { root, opened, openLink } = setupMediaWorkspace(
+      { 'src.md': sourceText },
+      [
+        'p05-pic.png',
+        'nested/photo.jpg',
+        'assets/my photo.png',
+        'clip.mp4',
+        'song.mp3',
+        'tone.wav',
+        'demo.webm',
+      ]
+    );
+
+    const needles = [
+      'p05-pic.png',
+      'nested/photo.jpg',
+      'Img',
+      'Spaced',
+      'assets/my photo.png',
+      'clip.mp4',
+      'song.mp3',
+      'tone.wav',
+      'demo.webm',
+      'p05-pic.png#ignored',
+    ];
+    for (const needle of needles) {
+      const status = await openLink(root.joinPath('src.md'), sourceText, {
+        line: 0,
+        character: sourceText.indexOf(needle) + 1,
+      });
+      expect(status).toBe('opened');
+    }
+
+    expect(opened.map(o => o.uri.path)).toEqual([
+      '/workspace/p05-pic.png',
+      '/workspace/nested/photo.jpg',
+      '/workspace/nested/photo.jpg',
+      '/workspace/assets/my photo.png',
+      '/workspace/assets/my photo.png',
+      '/workspace/clip.mp4',
+      '/workspace/song.mp3',
+      '/workspace/tone.wav',
+      '/workspace/demo.webm',
+      '/workspace/p05-pic.png',
+    ]);
+    for (const entry of opened) {
+      expect(entry.range).toBeUndefined();
+    }
+  });
+
+  it('rejects missing, deleted-on-disk, and outside-workspace media safely without opening', async () => {
+    let existsResult = true;
+    const sourceText =
+      '[[missing.png]] [[deleted.png]] [Out](../../outside.png) [[secret.png]]';
+    const { root, opened, openLink } = setupMediaWorkspace(
+      { 'notes/src.md': sourceText },
+      ['deleted.png', '/outside/secret.png'],
+      { exists: () => existsResult }
+    );
+
+    expect(
+      await openLink(root.joinPath('notes/src.md'), sourceText, {
+        line: 0,
+        character: sourceText.indexOf('missing.png') + 1,
+      })
+    ).toBe('missing');
+
+    existsResult = false;
+    expect(
+      await openLink(root.joinPath('notes/src.md'), sourceText, {
+        line: 0,
+        character: sourceText.indexOf('deleted.png') + 1,
+      })
+    ).toBe('missing');
+    existsResult = true;
+
+    expect(
+      await openLink(root.joinPath('notes/src.md'), sourceText, {
+        line: 0,
+        character: sourceText.indexOf('Out') + 1,
+      })
+    ).toBe('unsupported');
+
+    expect(
+      await openLink(root.joinPath('notes/src.md'), sourceText, {
+        line: 0,
+        character: sourceText.indexOf('secret.png') + 1,
+      })
+    ).toBe('unsupported');
+
+    expect(opened).toEqual([]);
+  });
+
+  it('triggers onAmbiguous for duplicate media filenames and opens only the user-selected candidate', async () => {
+    const sourceText = '[[dup.png]]';
+    const { root, opened, openLink } = setupMediaWorkspace(
+      { 'src.md': sourceText },
+      ['a/dup.png', 'b/dup.png']
+    );
+
+    let ctx: AmbiguousLinkContext | undefined;
+    const status = await openLink(
+      root.joinPath('src.md'),
+      sourceText,
+      { line: 0, character: 3 },
+      c => {
+        ctx = c;
+      }
+    );
+    expect(status).toBe('ambiguous');
+    expect(opened).toEqual([]);
+    expect(ctx?.candidates.map(c => c.uri.path)).toEqual([
+      '/workspace/a/dup.png',
+      '/workspace/b/dup.png',
+    ]);
+
+    expect(await ctx!.openCandidate(ctx!.candidates[1].uri)).toBe('opened');
+    expect(opened).toEqual([
+      { uri: root.joinPath('b/dup.png'), range: undefined },
+    ]);
   });
 });

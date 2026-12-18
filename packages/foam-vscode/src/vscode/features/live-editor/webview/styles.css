@@ -981,3 +981,35 @@ body.vscode-light .foam-code-end {
   );
   border-radius: 2px;
 }
+
+.cm-tooltip.cm-tooltip-autocomplete {
+  border: 1px solid
+    var(--vscode-editorSuggestWidget-border, var(--vscode-widget-border));
+  background: var(
+    --vscode-editorSuggestWidget-background,
+    var(--vscode-editorWidget-background, var(--vscode-editor-background))
+  );
+  color: var(
+    --vscode-editorSuggestWidget-foreground,
+    var(--vscode-editor-foreground)
+  );
+  font-family: var(--vscode-font-family, inherit);
+  font-size: var(--vscode-editor-font-size, inherit);
+}
+
+.cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected] {
+  background: var(
+    --vscode-editorSuggestWidget-selectedBackground,
+    var(--vscode-list-activeSelectionBackground)
+  );
+  color: var(
+    --vscode-editorSuggestWidget-selectedForeground,
+    var(--vscode-list-activeSelectionForeground)
+  );
+}
+
+.cm-tooltip.cm-tooltip-autocomplete .cm-completionDetail {
+  color: var(--vscode-descriptionForeground, inherit);
+  opacity: 0.8;
+  margin-inline-start: 0.75em;
+}

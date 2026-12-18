@@ -1,7 +1,9 @@
 import * as vscode from 'vscode';
 import { PROTOCOL_VERSION, RPC_CHANNEL } from '../shared/protocol';
 import type {
+  CompletionProvideResult,
   LinkOpenStatus,
+  MediaResult,
   TextPosition,
   TextRange,
 } from '../shared/protocol';
@@ -11,6 +13,7 @@ import { createRpcRouter } from './rpc-router';
 import { getWebviewHtml } from './webview-html';
 import { resolveImageResource } from './image-resolver';
 import { resolveMediaResource } from './media-resolver';
+export { resolveMediaResource };
 import type { NoteEmbedResult } from './note-embed-resolver';
 import { fromVsCodeUri, toVsCodeUri } from '../../../utils/vsc-utils';
 import type { URI } from '@foam/core';
@@ -28,6 +31,11 @@ type OpenLink = (
   position: TextPosition,
   session?: { sessionId: string; signal: AbortSignal }
 ) => Promise<LinkOpenStatus>;
+
+type ProvideCompletion = (
+  document: vscode.TextDocument,
+  position: TextPosition
+) => Promise<CompletionProvideResult>;
 
 function trackDocument(document: vscode.TextDocument) {
   const sync = createDocumentSync(
@@ -65,6 +73,33 @@ function trackDocument(document: vscode.TextDocument) {
   return { sync, sessions: 0, listeners: new Array<vscode.Disposable>() };
 }
 
+export function openMediaViewerPanel(
+  result: MediaResult,
+  title = 'Media'
+): vscode.WebviewPanel {
+  const panel = vscode.window.createWebviewPanel(
+    'foam.mediaViewer',
+    title,
+    vscode.ViewColumn.Active,
+    { enableScripts: true, localResourceRoots: [] }
+  );
+  const nonce = btoa(
+    String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16)))
+  );
+  const tag = result.mime === 'video/mp4' ? 'video' : 'audio';
+  const ready = panel.webview.onDidReceiveMessage(message => {
+    if (message === 'ready') {
+      ready.dispose();
+      void panel.webview.postMessage(result);
+    }
+  });
+  panel.onDidDispose(() => ready.dispose());
+  panel.webview.html = `<!DOCTYPE html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; media-src blob:; style-src 'nonce-${nonce}';"><meta name="viewport" content="width=device-width, initial-scale=1"><style nonce="${nonce}">video,audio{max-width:100%;width:${
+    tag === 'video' ? '100%' : '480px'
+  }}</style></head><body><${tag} controls preload="metadata" aria-label="Media"></${tag}><script nonce="${nonce}">const media=document.querySelector('${tag}');let url;window.addEventListener('message',event=>{const data=event.data;if(data&&data.mime&&data.bytes instanceof ArrayBuffer){url=URL.createObjectURL(new Blob([data.bytes],{type:data.mime}));media.src=url;}});window.addEventListener('pagehide',()=>{media.pause();media.removeAttribute('src');if(url)URL.revokeObjectURL(url)});acquireVsCodeApi().postMessage('ready');</script></body></html>`;
+  return panel;
+}
+
 export class LivePreviewEditorProvider
   implements vscode.CustomTextEditorProvider
 {
@@ -80,7 +115,8 @@ export class LivePreviewEditorProvider
       onChange: (uri?: URI) => void
     ) => vscode.Disposable,
     private readonly openLink?: OpenLink,
-    private readonly revealCoordinator?: RevealCoordinator
+    private readonly revealCoordinator?: RevealCoordinator,
+    private readonly provideCompletion?: ProvideCompletion
   ) {}
 
   resolveCustomTextEditor(
@@ -179,26 +215,7 @@ export class LivePreviewEditorProvider
           signal
         );
         signal.throwIfAborted();
-        const panel = vscode.window.createWebviewPanel(
-          'foam.mediaViewer',
-          'Media',
-          vscode.ViewColumn.Active,
-          { enableScripts: true, localResourceRoots: [] }
-        );
-        const nonce = btoa(
-          String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16)))
-        );
-        const tag = result.mime === 'video/mp4' ? 'video' : 'audio';
-        const ready = panel.webview.onDidReceiveMessage(message => {
-          if (message === 'ready') {
-            ready.dispose();
-            void panel.webview.postMessage(result);
-          }
-        });
-        panel.onDidDispose(() => ready.dispose());
-        panel.webview.html = `<!DOCTYPE html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-${nonce}'; media-src blob:; style-src 'nonce-${nonce}';"><meta name="viewport" content="width=device-width, initial-scale=1"><style nonce="${nonce}">video,audio{max-width:100%;width:${
-          tag === 'video' ? '100%' : '480px'
-        }}</style></head><body><${tag} controls preload="metadata" aria-label="Media"></${tag}><script nonce="${nonce}">const media=document.querySelector('${tag}');let url;window.addEventListener('message',event=>{const data=event.data;if(data&&data.mime&&data.bytes instanceof ArrayBuffer){url=URL.createObjectURL(new Blob([data.bytes],{type:data.mime}));media.src=url;}});window.addEventListener('pagehide',()=>{media.pause();media.removeAttribute('src');if(url)URL.revokeObjectURL(url)});acquireVsCodeApi().postMessage('ready');</script></body></html>`;
+        openMediaViewerPanel(result);
       },
       this.resolveEmbed
         ? destination => this.resolveEmbed!(document, destination)
@@ -214,6 +231,9 @@ export class LivePreviewEditorProvider
               sessionId,
               signal: sessionAbort.signal,
             })
+        : undefined,
+      this.provideCompletion
+        ? position => this.provideCompletion!(document, position)
         : undefined
     );
     const documentUri = fromVsCodeUri(document.uri);

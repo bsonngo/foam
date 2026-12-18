@@ -11,6 +11,9 @@ export const MAX_MEDIA_DESTINATION_LENGTH = 2048;
 export const MAX_EMBED_DESTINATION_LENGTH = 2048;
 export const MAX_EMBED_CONTENT_BYTES = 256 * 1024;
 export const MAX_EMBED_SUBSCRIPTIONS = 512;
+export const MAX_COMPLETION_ITEMS = 500;
+export const MAX_COMPLETION_TEXT_LENGTH = 1024;
+export const MAX_COMPLETION_PAYLOAD_BYTES = 256 * 1024;
 
 export type NoteEmbedStatus =
   | 'ok'
@@ -31,6 +34,30 @@ export type LinkOpenStatus =
   | 'ambiguous'
   | 'stale'
   | 'error';
+
+export type CompletionItemKindWire =
+  | 'note'
+  | 'attachment'
+  | 'alias'
+  | 'placeholder';
+
+export interface CompletionItemWire {
+  label: string;
+  insertText: string;
+  kind: CompletionItemKindWire;
+  detail?: string;
+  filterText?: string;
+}
+
+export type CompletionProvideResult =
+  | {
+      status: 'ok';
+      from: TextPosition;
+      to: TextPosition;
+      items: CompletionItemWire[];
+      truncated: boolean;
+    }
+  | { status: 'none' | 'stale' | 'error' };
 
 /** Markdown source returned by the Host note embed resolver. */
 export interface NoteEmbedRpcResult {
@@ -156,6 +183,10 @@ interface RpcMethodMap {
   'link.open': {
     params: { revision: DocumentRevision; position: TextPosition };
     result: { status: LinkOpenStatus };
+  };
+  'completion.provide': {
+    params: { revision: DocumentRevision; position: TextPosition };
+    result: CompletionProvideResult;
   };
 }
 

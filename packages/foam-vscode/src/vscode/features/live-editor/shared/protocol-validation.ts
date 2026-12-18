@@ -1,4 +1,7 @@
 import {
+  MAX_COMPLETION_ITEMS,
+  MAX_COMPLETION_PAYLOAD_BYTES,
+  MAX_COMPLETION_TEXT_LENGTH,
   MAX_IMAGE_BYTES,
   MAX_IMAGE_DESTINATION_LENGTH,
   MAX_EMBED_CONTENT_BYTES,
@@ -11,6 +14,8 @@ import {
 } from './protocol';
 import type {
   ChangeOrigin,
+  CompletionItemWire,
+  CompletionProvideResult,
   DocumentPatch,
   DocumentRevision,
   DocumentSnapshot,
@@ -38,6 +43,88 @@ function isEmbedSubscription(value: unknown): value is string {
   return typeof value === 'string' && /^embed-[0-9]{1,15}$/.test(value);
 }
 
+function isCompletionText(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.length > 0 &&
+    value.length <= MAX_COMPLETION_TEXT_LENGTH &&
+    !value.includes('\n') &&
+    !value.includes('\r')
+  );
+}
+
+function isCompletionItem(value: unknown): value is CompletionItemWire {
+  if (!isRecord(value)) {
+    return false;
+  }
+  const allowedKeys = new Set([
+    'label',
+    'insertText',
+    'kind',
+    'detail',
+    'filterText',
+  ]);
+  if (
+    Reflect.ownKeys(value).some(
+      key => typeof key !== 'string' || !allowedKeys.has(key)
+    )
+  ) {
+    return false;
+  }
+  if (
+    !isCompletionText(value.label) ||
+    !isCompletionText(value.insertText) ||
+    value.insertText.includes(']]') ||
+    (value.kind !== 'note' &&
+      value.kind !== 'attachment' &&
+      value.kind !== 'alias' &&
+      value.kind !== 'placeholder')
+  ) {
+    return false;
+  }
+  if (
+    (Object.hasOwn(value, 'detail') && !isCompletionText(value.detail)) ||
+    (Object.hasOwn(value, 'filterText') && !isCompletionText(value.filterText))
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function isCompletionResult(value: unknown): value is CompletionProvideResult {
+  if (!isRecord(value) || !Object.hasOwn(value, 'status')) {
+    return false;
+  }
+  if (
+    value.status === 'none' ||
+    value.status === 'stale' ||
+    value.status === 'error'
+  ) {
+    return Reflect.ownKeys(value).length === 1;
+  }
+  if (
+    value.status !== 'ok' ||
+    Reflect.ownKeys(value).length !== 5 ||
+    !Object.hasOwn(value, 'from') ||
+    !Object.hasOwn(value, 'to') ||
+    !Object.hasOwn(value, 'items') ||
+    !Object.hasOwn(value, 'truncated') ||
+    !isPosition(value.from) ||
+    !isPosition(value.to) ||
+    value.from.line !== value.to.line ||
+    comparePositions(value.from, value.to) > 0 ||
+    typeof value.truncated !== 'boolean' ||
+    !Array.isArray(value.items) ||
+    value.items.length > MAX_COMPLETION_ITEMS ||
+    !value.items.every(isCompletionItem)
+  ) {
+    return false;
+  }
+  return (
+    new TextEncoder().encode(JSON.stringify(value.items)).byteLength <=
+    MAX_COMPLETION_PAYLOAD_BYTES
+  );
+}
 function isLinkOpenStatus(value: unknown): boolean {
   return (
     value === 'opened' ||
@@ -313,6 +400,7 @@ export function isWebviewToHostMessage(
         isEmbedSubscription(params.subscriptionId)
       );
     case 'link.open':
+    case 'completion.provide':
       return (
         isRecord(params) &&
         Reflect.ownKeys(params).length === 2 &&
@@ -382,7 +470,8 @@ export function isHostToWebviewMessage(
     method !== 'embed.resolve' &&
     method !== 'embed.open' &&
     method !== 'embed.unsubscribe' &&
-    method !== 'link.open'
+    method !== 'link.open' &&
+    method !== 'completion.provide'
   ) {
     return false;
   }
@@ -451,6 +540,9 @@ export function isHostToWebviewMessage(
       Object.hasOwn(result, 'status') &&
       isLinkOpenStatus(result.status)
     );
+  }
+  if (method === 'completion.provide') {
+    return isCompletionResult(result);
   }
   return isSnapshot(result);
 }

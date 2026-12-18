@@ -29,6 +29,8 @@ import type { DecorationSet, EditorViewConfig } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
 import type { TextPosition, TextRange } from '../shared/protocol';
 import { createEditorHistory, isLocalChange } from './document-sync';
+import { foamCompletion } from './completion';
+import type { CompletionRequester } from './completion';
 import { createLivePreview, livePreview } from './rendering';
 import {
   dragSelectionExtension,
@@ -394,7 +396,8 @@ export function createEditor(
   resolveEmbed?: NoteEmbedLoader,
   openEmbed?: (destination: string) => Promise<void>,
   subscribeEmbed?: NoteEmbedSubscription,
-  openLink?: (position: TextPosition) => void
+  openLink?: (position: TextPosition) => void,
+  requestCompletion?: CompletionRequester
 ) {
   const editing = new Compartment();
   const preview = new Compartment();
@@ -425,6 +428,7 @@ export function createEditor(
       webviewDragSelection,
       revealHighlightField,
       ...(openLink ? [linkNavigationExtension(openLink)] : []),
+      ...(requestCompletion ? [foamCompletion(requestCompletion)] : []),
       editorTheme,
       syntaxHighlighting(highlightStyle),
       EditorView.updateListener.of(update => {

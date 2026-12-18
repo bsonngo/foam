@@ -1287,3 +1287,48 @@ test('rejects a clean save response for an older revision already superseded by 
   equal(webview.text, `${snapshot.text}?`);
   equal(webview.draft, undefined);
 });
+
+test('waitForSyncedRevision resolves immediately when synced, waits for in-flight ack+echo, and handles abort/timeout/dispose/conflict', async () => {
+  const webview = webviewFixture();
+  const c1 = new AbortController();
+  deepEqual(await webview.sync.waitForSyncedRevision(c1.signal), revision(1));
+
+  // Wait during in-flight local edit until ack+echo settle
+  webview.dispatch({ changes: { from: 0, insert: '[[' } });
+  equal(webview.sync.currentRevision, undefined);
+  const c2 = new AbortController();
+  const waiting = webview.sync.waitForSyncedRevision(c2.signal);
+  await webview.acknowledge(0, 2);
+  deepEqual(await waiting, revision(2));
+
+  // Abort resolves undefined immediately
+  webview.dispatch({ changes: { from: 2, insert: 'a' } });
+  const c3 = new AbortController();
+  const abortedWait = webview.sync.waitForSyncedRevision(c3.signal);
+  c3.abort();
+  equal(await abortedWait, undefined);
+  await webview.acknowledge(1, 3);
+
+  // Timeout resolves undefined
+  webview.dispatch({ changes: { from: 3, insert: 'b' } });
+  const c4 = new AbortController();
+  equal(await webview.sync.waitForSyncedRevision(c4.signal, 15), undefined);
+  await webview.acknowledge(2, 4);
+
+  // Conflict resolves undefined
+  webview.dispatch({ changes: { from: 4, insert: 'c' } });
+  const c5 = new AbortController();
+  const conflictWait = webview.sync.waitForSyncedRevision(c5.signal, 2000);
+  webview.requests[3].result.reject(
+    Object.assign(new Error('conflict'), { code: 'sync-conflict' })
+  );
+  equal(await conflictWait, undefined);
+
+  // Dispose resolves undefined
+  const webview2 = webviewFixture();
+  webview2.dispatch({ changes: { from: 0, insert: 'x' } });
+  const c6 = new AbortController();
+  const disposeWait = webview2.sync.waitForSyncedRevision(c6.signal, 2000);
+  webview2.sync.dispose();
+  equal(await disposeWait, undefined);
+});

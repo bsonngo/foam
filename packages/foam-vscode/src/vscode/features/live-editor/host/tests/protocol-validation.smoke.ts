@@ -739,3 +739,118 @@ test('editor.reveal validates revision and range in host-to-webview direction on
     equal(isHostToWebviewMessage({ ...revealEvent, payload }), false);
   }
 });
+
+test('completion.provide validates request parameters and bounded wire-safe responses', () => {
+  const req = {
+    ...ready,
+    method: 'completion.provide',
+    params: { revision: base, position: { line: 0, character: 4 } },
+  };
+  equal(isWebviewToHostMessage(req), true);
+
+  for (const params of [
+    {},
+    { revision: base },
+    { revision: base, position: { line: 0, character: 4 }, query: 'abc' },
+    { revision: { ...base, version: -1 }, position: { line: 0, character: 4 } },
+    { revision: base, position: { line: -1, character: 0 } },
+  ]) {
+    equal(isWebviewToHostMessage({ ...req, params }), false);
+  }
+
+  for (const result of [
+    { status: 'none' },
+    { status: 'stale' },
+    { status: 'error' },
+    {
+      status: 'ok',
+      from: { line: 0, character: 2 },
+      to: { line: 0, character: 4 },
+      truncated: false,
+      items: [
+        {
+          label: 'Note',
+          insertText: 'note',
+          kind: 'note',
+          detail: 'folder/note.md',
+          filterText: 'Note note',
+        },
+      ],
+    },
+  ]) {
+    equal(
+      isHostToWebviewMessage({
+        ...readyResponse,
+        method: 'completion.provide',
+        result,
+      }),
+      true
+    );
+  }
+
+  for (const result of [
+    {
+      status: 'ok',
+      from: { line: 0, character: 2 },
+      to: { line: 0, character: 4 },
+      items: [],
+    },
+    {
+      status: 'ok',
+      from: { line: 0, character: 5 },
+      to: { line: 0, character: 2 },
+      truncated: false,
+      items: [],
+    },
+    {
+      status: 'ok',
+      from: { line: 0, character: 2 },
+      to: { line: 0, character: 4 },
+      truncated: false,
+      items: [{ label: 'Bad', insertText: 'bad]]', kind: 'note' }],
+    },
+    {
+      status: 'ok',
+      from: { line: 0, character: 2 },
+      to: { line: 0, character: 4 },
+      truncated: false,
+      items: [{ label: 'Bad', insertText: 'bad\nline', kind: 'note' }],
+    },
+    {
+      status: 'ok',
+      from: { line: 0, character: 2 },
+      to: { line: 0, character: 4 },
+      truncated: false,
+      items: [{ label: 'Bad', insertText: 'bad', kind: 'tag' }],
+    },
+    {
+      status: 'ok',
+      from: { line: 0, character: 2 },
+      to: { line: 0, character: 4 },
+      truncated: false,
+      items: [
+        { label: 'Bad', insertText: 'bad', kind: 'note', uri: 'file:///x' },
+      ],
+    },
+    {
+      status: 'ok',
+      from: { line: 0, character: 2 },
+      to: { line: 0, character: 4 },
+      truncated: true,
+      items: Array.from({ length: 501 }, (_, i) => ({
+        label: `n${i}`,
+        insertText: `n${i}`,
+        kind: 'note',
+      })),
+    },
+  ]) {
+    equal(
+      isHostToWebviewMessage({
+        ...readyResponse,
+        method: 'completion.provide',
+        result,
+      }),
+      false
+    );
+  }
+});

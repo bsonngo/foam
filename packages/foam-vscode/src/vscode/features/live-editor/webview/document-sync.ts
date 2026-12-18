@@ -132,10 +132,49 @@ export function createWebviewSync(options: SyncOptions) {
   let recoveryEvents: (DocumentPatch | SaveResult)[] | undefined;
   let finishFlush: ((synced: boolean) => void) | undefined;
   let generation = 0;
+  const revisionWaiters = new Set<
+    (revision: DocumentRevision | undefined) => void
+  >();
+
+  function getCurrentRevision(): DocumentRevision | undefined {
+    if (
+      !disposed &&
+      (status === 'Synced' || status === 'Saved') &&
+      !inFlight &&
+      !pending &&
+      baseRevision &&
+      baseDoc?.eq(options.getDoc())
+    ) {
+      return baseRevision;
+    }
+    return undefined;
+  }
+
+  function settleRevisionWaiters(): void {
+    if (revisionWaiters.size === 0) {
+      return;
+    }
+    const current = getCurrentRevision();
+    const terminal =
+      disposed ||
+      status === 'Conflict' ||
+      status === 'Error' ||
+      status === 'Recovering';
+    if (!current && !terminal) {
+      return;
+    }
+    const value = current;
+    const waiters = Array.from(revisionWaiters);
+    revisionWaiters.clear();
+    for (const resolve of waiters) {
+      resolve(value);
+    }
+  }
 
   function setStatus(next: SyncStatus, detail?: string): void {
     status = next;
     options.setStatus(next, detail);
+    settleRevisionWaiters();
   }
 
   function clearMutations(): void {
@@ -228,6 +267,7 @@ export function createWebviewSync(options: SyncOptions) {
     } else {
       conflict();
     }
+    settleRevisionWaiters();
   }
 
   function flush(): void {
@@ -310,17 +350,43 @@ export function createWebviewSync(options: SyncOptions) {
     },
 
     get currentRevision(): DocumentRevision | undefined {
-      if (
-        !disposed &&
-        (status === 'Synced' || status === 'Saved') &&
-        !inFlight &&
-        !pending &&
-        baseRevision &&
-        baseDoc?.eq(options.getDoc())
-      ) {
-        return baseRevision;
+      return getCurrentRevision();
+    },
+
+    waitForSyncedRevision(
+      signal: AbortSignal,
+      timeoutMs = 2000
+    ): Promise<DocumentRevision | undefined> {
+      const immediate = getCurrentRevision();
+      if (immediate) {
+        return Promise.resolve(immediate);
       }
-      return undefined;
+      if (
+        signal.aborted ||
+        disposed ||
+        status === 'Conflict' ||
+        status === 'Error' ||
+        status === 'Recovering'
+      ) {
+        return Promise.resolve(undefined);
+      }
+      return new Promise<DocumentRevision | undefined>(resolve => {
+        let settled = false;
+        const finish = (value: DocumentRevision | undefined) => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          clearTimeout(timer);
+          signal.removeEventListener('abort', onAbort);
+          revisionWaiters.delete(finish);
+          resolve(value);
+        };
+        const onAbort = () => finish(undefined);
+        const timer = setTimeout(() => finish(undefined), timeoutMs);
+        signal.addEventListener('abort', onAbort, { once: true });
+        revisionWaiters.add(finish);
+      });
     },
 
     initialize(snapshot: DocumentSnapshot, draft: Draft | undefined): void {
@@ -427,6 +493,7 @@ export function createWebviewSync(options: SyncOptions) {
         if (status === 'Saved') {
           setStatus('Synced');
         }
+        settleRevisionWaiters();
       }
     },
 
@@ -456,6 +523,7 @@ export function createWebviewSync(options: SyncOptions) {
         if (changed && status === 'Saved') {
           setStatus('Synced');
         }
+        settleRevisionWaiters();
       } else if (
         revision.documentId !== expected.documentId ||
         revision.version > expected.version
@@ -604,6 +672,7 @@ export function createWebviewSync(options: SyncOptions) {
       disposed = true;
       recoveryEvents = undefined;
       clearMutations();
+      settleRevisionWaiters();
     },
   };
 }

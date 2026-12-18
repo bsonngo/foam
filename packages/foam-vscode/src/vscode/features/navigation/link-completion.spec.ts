@@ -1216,3 +1216,270 @@ describe('Moving the cursor after accepting a completion in a text editor', () =
     await deleteFile(source);
   });
 });
+
+describe('WikilinkCompletionProvider item shape (characterization)', () => {
+  const root = fromVsCodeUri(vscode.workspace.workspaceFolders[0].uri);
+
+  function buildCharacterizationWorkspace() {
+    const workspace = createTestWorkspace();
+    workspace
+      .set(
+        createTestNote({
+          root,
+          uri: 'plain-note.md',
+          title: 'plain-note',
+        })
+      )
+      .set(
+        createTestNote({
+          root,
+          uri: 'titled-note.md',
+          title: 'Custom Note Title',
+          aliases: ['Short Nick', 'Second Alias'],
+        })
+      )
+      .set(
+        createTestNote({
+          root,
+          uri: 'alpha/dup.md',
+          title: 'Dup Alpha',
+          links: [{ slug: 'missing-placeholder' }],
+        })
+      )
+      .set(
+        createTestNote({
+          root,
+          uri: 'beta/dup.md',
+          title: 'Dup Beta',
+        })
+      )
+      .set(
+        createTestNote({
+          root,
+          uri: 'topic/index.md',
+          title: 'Topic Index',
+        })
+      )
+      .set(
+        createTestNote({
+          root,
+          uri: 'shadowed/index.md',
+          title: 'Shadowed Index',
+        })
+      )
+      .set(
+        createTestNote({
+          root,
+          uri: 'shadowed.md',
+          title: 'Shadowed',
+        })
+      )
+      .set({
+        uri: root.joinPath('assets', 'doc.pdf'),
+        type: 'attachment',
+        title: 'doc.pdf',
+        links: [],
+        tags: [],
+        sections: [],
+        blocks: [],
+        aliases: [],
+        properties: {},
+      });
+    return { workspace, graph: FoamGraph.fromWorkspace(workspace) };
+  }
+
+  function snapshotItems(
+    items: readonly vscode.CompletionItem[],
+    docUri: vscode.Uri
+  ) {
+    return items.map(item => ({
+      label: item.label,
+      kind: item.kind,
+      detail: item.detail,
+      sortText: item.sortText,
+      filterText: item.filterText,
+      insertText: item.insertText,
+      commitCharacters: item.commitCharacters,
+      range: item.range,
+      command: item.command?.command,
+      commandArgCount: item.command?.arguments?.length ?? 0,
+      hasResourceUri: 'resourceUri' in item,
+      resourcePath:
+        'resourceUri' in item
+          ? (item as { resourceUri: URI }).resourceUri.path
+          : undefined,
+      docUriMatchesCommandArg:
+        item.command?.command === CONVERT_WIKILINK_TO_MDLINK.command
+          ? item.command.arguments?.[0]?.toString() === docUri.toString()
+          : undefined,
+    }));
+  }
+
+  beforeEach(async () => {
+    await closeEditors();
+  });
+
+  it('preserves full item shapes across labelStyle, useAlias, linkFormat, and directoryMode combinations', async () => {
+    const { workspace, graph } = buildCharacterizationWorkspace();
+    const provider = new WikilinkCompletionProvider(workspace, graph);
+    const { uri } = await createFile('See [[');
+    const { doc } = await showInEditor(uri);
+    const position = new vscode.Position(0, 'See [['.length);
+    const expectedRange = new vscode.Range(0, 6, 0, 6);
+
+    const combos = [
+      { label: 'path', useAlias: 'never', format: 'wikilink', dir: 'resolve' },
+      {
+        label: 'title',
+        useAlias: 'whenPathDiffersFromTitle',
+        format: 'wikilink',
+        dir: 'resolve',
+      },
+      {
+        label: 'identifier',
+        useAlias: 'whenPathDiffersFromTitle',
+        format: 'link',
+        dir: 'disabled',
+      },
+    ] as const;
+
+    try {
+      for (const combo of combos) {
+        await withModifiedFoamConfiguration(
+          'completion.label',
+          combo.label,
+          async () => {
+            await withModifiedFoamConfiguration(
+              'completion.useAlias',
+              combo.useAlias,
+              async () => {
+                await withModifiedFoamConfiguration(
+                  'completion.linkFormat',
+                  combo.format,
+                  async () => {
+                    await withModifiedFoamConfiguration(
+                      'links.directory.mode',
+                      combo.dir,
+                      async () => {
+                        const list = await provider.provideCompletionItems(
+                          doc,
+                          position
+                        );
+                        expect(list).toBeTruthy();
+                        const snapped = snapshotItems(list.items, doc.uri);
+                        // 8 resources + 2 aliases + 1 placeholder = 11 items
+                        expect(snapped).toHaveLength(11);
+
+                        // Resources first, then aliases, then placeholders
+                        const titled = snapped.find(
+                          i =>
+                            i.resourcePath?.endsWith('/titled-note.md') &&
+                            i.kind === vscode.CompletionItemKind.File
+                        );
+                        expect(titled).toBeDefined();
+                        expect(titled!.range).toEqual(expectedRange);
+                        expect(titled!.hasResourceUri).toBe(true);
+                        expect(titled!.sortText).toBe(`0-${titled!.label}`);
+
+                        if (combo.format === 'wikilink') {
+                          expect(titled!.command).toBe(
+                            'foam-vscode.completion-move-cursor'
+                          );
+                          if (combo.useAlias === 'whenPathDiffersFromTitle') {
+                            expect(titled!.insertText).toBe(
+                              'titled-note|Custom Note Title'
+                            );
+                            expect(titled!.commitCharacters).toEqual([]);
+                          } else {
+                            expect(titled!.insertText).toBe('titled-note');
+                            expect(titled!.commitCharacters).toEqual([
+                              '#',
+                              '|',
+                            ]);
+                          }
+                        } else {
+                          expect(titled!.insertText).toBe('titled-note');
+                          expect(titled!.commitCharacters).toEqual([]);
+                          expect(titled!.command).toBe(
+                            CONVERT_WIKILINK_TO_MDLINK.command
+                          );
+                          expect(titled!.docUriMatchesCommandArg).toBe(true);
+                        }
+
+                        // Directory index item
+                        const topicIndex = snapped.find(i =>
+                          i.resourcePath?.endsWith('/topic/index.md')
+                        );
+                        const expectedTopicId =
+                          combo.dir === 'resolve' ? 'topic' : 'topic/index';
+                        expect(topicIndex!.insertText).toBe(
+                          combo.format === 'wikilink' &&
+                            combo.useAlias === 'whenPathDiffersFromTitle'
+                            ? `${expectedTopicId}|Topic Index`
+                            : expectedTopicId
+                        );
+
+                        // Shadowed directory index falls back to file identifier
+                        const shadowedIndex = snapped.find(i =>
+                          i.resourcePath?.endsWith('/shadowed/index.md')
+                        );
+                        expect(shadowedIndex!.insertText).toBe(
+                          combo.format === 'wikilink' &&
+                            combo.useAlias === 'whenPathDiffersFromTitle'
+                            ? 'shadowed/index|Shadowed Index'
+                            : 'shadowed/index'
+                        );
+
+                        // Attachment uses identifier label and sortText 1-
+                        const attachment = snapped.find(i =>
+                          i.resourcePath?.endsWith('/assets/doc.pdf')
+                        );
+                        expect(attachment!.label).toBe('doc.pdf');
+                        expect(attachment!.sortText).toBe('1-doc.pdf');
+                        expect(attachment!.insertText).toBe('doc.pdf');
+
+                        // Alias item
+                        const alias = snapped.find(
+                          i =>
+                            i.label === 'Short Nick' &&
+                            i.kind === vscode.CompletionItemKind.Reference
+                        );
+                        expect(alias!.insertText).toBe(
+                          'titled-note|Short Nick'
+                        );
+                        expect(alias!.detail).toMatch(
+                          /^Alias of .*titled-note\.md$/
+                        );
+                        expect(alias!.commitCharacters).toEqual(
+                          combo.format === 'link' ? [] : ['#']
+                        );
+
+                        // Placeholder item (never uses linkFormat conversion)
+                        const placeholder = snapped.find(
+                          i =>
+                            i.kind === vscode.CompletionItemKind.Interface &&
+                            i.label === 'missing-placeholder'
+                        );
+                        expect(placeholder!.hasResourceUri).toBe(false);
+                        expect(placeholder!.insertText).toBe(
+                          'missing-placeholder'
+                        );
+                        expect(placeholder!.command).toBe(
+                          'foam-vscode.completion-move-cursor'
+                        );
+                      }
+                    );
+                  }
+                );
+              }
+            );
+          }
+        );
+      }
+    } finally {
+      workspace.dispose();
+      graph.dispose();
+      await deleteFile(uri);
+    }
+  });
+});
