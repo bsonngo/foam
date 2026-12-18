@@ -40,7 +40,12 @@ import { foamCompletion } from './completion';
 import type { CompletionRequester } from './completion';
 import { foamHover } from './hover';
 import type { HoverRequester } from './hover';
-import { createLivePreview, livePreview } from './rendering';
+import {
+  blockTables,
+  createLivePreview,
+  createBlockTables,
+  livePreview,
+} from './rendering';
 import {
   dragSelectionExtension,
   isDragSelecting,
@@ -360,6 +365,7 @@ export const previewMode = [
   blockMath,
   mermaidSourceState,
   blockMermaid,
+  blockTables,
   livePreview,
   EditorView.editorAttributes.of({ class: 'foam-live-preview' }),
 ];
@@ -574,10 +580,15 @@ export function createEditor(
   const preview = new Compartment();
   const numbers = new Compartment();
   const editorHistory = createEditorHistory();
+  const basePreview = images
+    ? previewModeWithImages(images, media, openMedia, mermaidRenderer)
+    : previewMode;
   const liveMode = [
-    ...(images
-      ? previewModeWithImages(images, media, openMedia, mermaidRenderer)
-      : previewMode),
+    ...basePreview.map(extension =>
+      extension === blockTables && openLink
+        ? createBlockTables(openLink)
+        : extension
+    ),
     ...(resolveEmbed
       ? [createNoteEmbeds(resolveEmbed, openEmbed, subscribeEmbed)]
       : []),

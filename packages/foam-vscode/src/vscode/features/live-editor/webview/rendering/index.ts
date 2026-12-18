@@ -46,3 +46,11 @@ export function createLivePreview(images?: ImageLoader) {
 }
 
 export const livePreview = createLivePreview();
+export {
+  blockTables,
+  createBlockTables,
+  parseGfmTable,
+  scanTables,
+  TableWidget,
+} from './tables';
+export type { ParsedTable, TableAlignment, TableCell } from './tables';

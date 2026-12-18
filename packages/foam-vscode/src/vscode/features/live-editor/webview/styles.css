@@ -549,6 +549,114 @@ body.vscode-light #editor .foam-live-preview .foam-callout-tone-quote {
   font-weight: 600;
 }
 
+.foam-table-block {
+  --foam-table-border: color-mix(
+    in srgb,
+    var(--vscode-panel-border, var(--vscode-editor-foreground)) 65%,
+    transparent
+  );
+  --foam-table-header-bg: color-mix(
+    in srgb,
+    var(--vscode-editor-foreground) 7%,
+    var(--vscode-editor-background)
+  );
+  --foam-table-stripe-bg: color-mix(
+    in srgb,
+    var(--vscode-editor-foreground) 3%,
+    transparent
+  );
+  --foam-table-hover-bg: color-mix(
+    in srgb,
+    var(--vscode-editor-foreground) 6%,
+    transparent
+  );
+  box-sizing: border-box;
+  position: relative;
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  padding: 8px 0;
+}
+
+body.vscode-light .foam-table-block {
+  --foam-table-border: color-mix(
+    in srgb,
+    var(--vscode-panel-border, #d0d7de) 80%,
+    transparent
+  );
+  --foam-table-header-bg: color-mix(
+    in srgb,
+    var(--vscode-editor-foreground) 5%,
+    var(--vscode-editor-background)
+  );
+  --foam-table-stripe-bg: color-mix(
+    in srgb,
+    var(--vscode-editor-foreground) 2%,
+    transparent
+  );
+  --foam-table-hover-bg: color-mix(
+    in srgb,
+    var(--vscode-editor-foreground) 5%,
+    transparent
+  );
+}
+
+.foam-table-scroll {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.foam-table {
+  border-collapse: separate;
+  border-spacing: 0;
+  width: auto;
+  max-width: 100%;
+  border: 1px solid var(--foam-table-border);
+  border-radius: 6px;
+  overflow: hidden;
+  font-size: 0.95em;
+  line-height: 1.5;
+}
+
+.foam-table th,
+.foam-table td {
+  padding: 6px 12px;
+  border-inline-end: 1px solid var(--foam-table-border);
+  border-block-end: 1px solid var(--foam-table-border);
+  vertical-align: top;
+  overflow-wrap: break-word;
+  white-space: normal;
+}
+
+.foam-table th:last-child,
+.foam-table td:last-child {
+  border-inline-end: 0;
+}
+
+.foam-table tbody tr:last-child td {
+  border-block-end: 0;
+}
+
+.foam-table thead th {
+  background-color: var(--foam-table-header-bg);
+  font-weight: 600;
+}
+
+.foam-table tbody tr:nth-child(even) {
+  background-color: var(--foam-table-stripe-bg);
+}
+
+.foam-table tbody tr:hover {
+  background-color: var(--foam-table-hover-bg);
+}
+
+.foam-table .foam-wikilink,
+.foam-table .foam-link {
+  cursor: pointer;
+}
+
 body.vscode-light #editor .foam-live-preview .foam-code-line {
   --foam-code-border: color-mix(
     in srgb,
