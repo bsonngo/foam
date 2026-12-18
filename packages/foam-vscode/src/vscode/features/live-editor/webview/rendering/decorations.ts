@@ -3,6 +3,7 @@ import type { EditorState, Line, Range } from '@codemirror/state';
 import { Decoration } from '@codemirror/view';
 import type { DecorationSet, WidgetType } from '@codemirror/view';
 import { decorateBlock } from './blocks';
+import { CalloutTitleWidget, readCallout } from './callouts';
 import { readTaskCheckbox, selectsTaskMarker } from './checkboxes';
 import { readHeading } from './headings';
 import { decorateInline } from './inline';
@@ -32,6 +33,7 @@ export interface PreviewDecorations {
 const hiddenMarker = Decoration.replace({});
 const delimiter = Decoration.mark({ class: 'foam-delimiter' });
 const completedTask = Decoration.mark({ class: 'foam-task-completed' });
+const calloutTitleText = Decoration.mark({ class: 'foam-callout-title-text' });
 const headingStart = Decoration.line({
   attributes: { class: 'foam-heading-start' },
 });
@@ -72,6 +74,7 @@ export function previewDecorations(
   };
   const selects = (span: Span) => selectionIntersects(state, span);
   const quoteDepths = new Map<number, number>();
+  const calloutLines = new Set<number>();
   const tree = syntaxTree(state);
 
   for (const { from, to } of visibleRanges) {
@@ -168,11 +171,41 @@ export function previewDecorations(
         }
         if (node.name === 'Blockquote') {
           quoteDepth++;
-          for (const line of decorations.visibleLines(node)) {
-            quoteDepths.set(
-              line.from,
-              Math.max(quoteDepths.get(line.from) ?? 0, quoteDepth)
-            );
+          const callout = readCallout(state, node);
+          if (callout) {
+            for (const line of decorations.visibleLines(node)) {
+              calloutLines.add(line.from);
+            }
+            const headerSpan = {
+              from: callout.headerLineFrom,
+              to: callout.headerLineTo,
+            };
+            if (!selects(headerSpan)) {
+              decorations.hide(
+                { from: callout.headerLineFrom, to: callout.prefixTo },
+                new CalloutTitleWidget(
+                  callout.tone,
+                  callout.icon,
+                  callout.defaultTitle,
+                  callout.hasCustomTitle
+                )
+              );
+              if (
+                callout.hasCustomTitle &&
+                callout.titleFrom < callout.titleTo &&
+                callout.titleFrom < to &&
+                callout.titleTo > from
+              ) {
+                add(calloutTitleText.range(callout.titleFrom, callout.titleTo));
+              }
+            }
+          } else {
+            for (const line of decorations.visibleLines(node)) {
+              quoteDepths.set(
+                line.from,
+                Math.max(quoteDepths.get(line.from) ?? 0, quoteDepth)
+              );
+            }
           }
         }
         const heading = readHeading(state, node, selects);
@@ -216,6 +249,9 @@ export function previewDecorations(
   }
 
   for (const [from, depth] of quoteDepths) {
+    if (calloutLines.has(from)) {
+      continue;
+    }
     add(
       Decoration.line({
         attributes: {

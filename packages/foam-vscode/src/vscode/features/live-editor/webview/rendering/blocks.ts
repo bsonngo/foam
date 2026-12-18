@@ -1,4 +1,5 @@
 import { Decoration } from '@codemirror/view';
+import { findEnclosingCallout, readCallout } from './callouts';
 import { readTaskCheckbox } from './checkboxes';
 import type { MarkdownNode, PreviewDecorations } from './decorations';
 import { codeLanguageLabel } from './languages';
@@ -61,13 +62,46 @@ export function decorateBlock(
       }
       break;
     }
-    case 'QuoteMark':
-      if (!decorations.selects(doc.lineAt(node.from))) {
-        decorations.hide(node);
-      } else {
-        decorations.showDelimiter(node);
+    case 'Blockquote': {
+      const callout = readCallout(decorations.state, node);
+      if (callout) {
+        for (const line of decorations.visibleLines(node)) {
+          const classes = [
+            'foam-callout-line',
+            `foam-callout-tone-${callout.tone}`,
+          ];
+          if (line.from === callout.headerLineFrom) {
+            classes.push('foam-callout-header', 'foam-callout-first');
+          }
+          if (line.from === callout.lastLineFrom) {
+            classes.push('foam-callout-last');
+          }
+          decorations.add(
+            Decoration.line({ attributes: { class: classes.join(' ') } }).range(
+              line.from
+            )
+          );
+        }
       }
       break;
+    }
+    case 'QuoteMark': {
+      const line = doc.lineAt(node.from);
+      const callout = findEnclosingCallout(decorations.state, node);
+      if (decorations.selects(line)) {
+        decorations.showDelimiter(node);
+      } else if (callout && line.from === callout.headerLineFrom) {
+        // Header prefix is replaced as a single range in decorations.ts.
+      } else if (callout) {
+        const nextCh = decorations.state.sliceDoc(node.to, node.to + 1);
+        const hideTo =
+          nextCh === ' ' || nextCh === '\t' ? node.to + 1 : node.to;
+        decorations.hide({ from: node.from, to: hideTo });
+      } else {
+        decorations.hide(node);
+      }
+      break;
+    }
     case 'ListMark': {
       const { state } = decorations;
       const task = node.nextSibling;
