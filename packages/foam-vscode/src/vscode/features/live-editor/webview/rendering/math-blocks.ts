@@ -3,6 +3,7 @@ import { StateField } from '@codemirror/state';
 import type { EditorState, Range } from '@codemirror/state';
 import { Decoration, EditorView } from '@codemirror/view';
 import type { DecorationSet } from '@codemirror/view';
+import { isDragSelecting } from './drag-selection';
 import {
   isMathSourceShown,
   MathWidget,
@@ -125,7 +126,7 @@ function buildDecorations(
       );
       continue;
     }
-    if (mathSelectionIntersects(state, block)) {
+    if (!isDragSelecting(state) && mathSelectionIntersects(state, block)) {
       continue;
     }
     ranges.push(
@@ -148,7 +149,17 @@ export const blockMath = StateField.define<BlockMathState>({
     const sourceStateChanged =
       tr.startState.field(mathSourceState, false) !==
       tr.state.field(mathSourceState, false);
-    if (!tr.docChanged && !selectionChanged && !sourceStateChanged) {
+    const dragChanged =
+      isDragSelecting(tr.startState) !== isDragSelecting(tr.state);
+    if (
+      !tr.docChanged &&
+      !selectionChanged &&
+      !sourceStateChanged &&
+      !dragChanged
+    ) {
+      return value;
+    }
+    if (!tr.docChanged && !sourceStateChanged && isDragSelecting(tr.state)) {
       return value;
     }
     const blocks = tr.docChanged ? scanBlockMath(tr.state) : value.blocks;

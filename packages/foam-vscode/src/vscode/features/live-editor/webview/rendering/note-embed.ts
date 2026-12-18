@@ -9,6 +9,7 @@ import type {
   NoteEmbedRpcResult,
   NoteEmbedStatus,
 } from '../../shared/protocol';
+import { isDragSelecting } from './drag-selection';
 import { mediaKind } from './media';
 
 export type NoteEmbedLoader = (
@@ -306,13 +307,16 @@ type Block = ReturnType<typeof scanNoteEmbeds>[number] & {
   widget: NoteEmbedWidget;
 };
 function decorate(state: EditorState, blocks: readonly Block[]) {
+  const deferReveal = isDragSelecting(state);
   return Decoration.set(
     blocks.map(({ from, to, widget }) => {
-      const selected = state.selection.ranges.some(range =>
-        range.empty
-          ? range.from > from && range.from < to
-          : range.from < to && range.to > from
-      );
+      const selected =
+        !deferReveal &&
+        state.selection.ranges.some(range =>
+          range.empty
+            ? range.from > from && range.from < to
+            : range.from < to && range.to > from
+        );
       // Keep the same widget instance. When the source is visible, place the
       // card after that line without replacing any of the selected text.
       return selected
@@ -355,7 +359,18 @@ export function createNoteEmbeds(
     update(value, tr) {
       const rescan =
         tr.docChanged || syntaxTree(tr.startState) !== syntaxTree(tr.state);
-      if (!rescan && tr.startState.selection.eq(tr.newSelection)) return value;
+      const dragChanged =
+        isDragSelecting(tr.startState) !== isDragSelecting(tr.state);
+      if (
+        !rescan &&
+        !dragChanged &&
+        tr.startState.selection.eq(tr.newSelection)
+      ) {
+        return value;
+      }
+      if (!rescan && isDragSelecting(tr.state)) {
+        return value;
+      }
       let blocks = value.blocks;
       if (rescan) {
         const mapped = new Map(

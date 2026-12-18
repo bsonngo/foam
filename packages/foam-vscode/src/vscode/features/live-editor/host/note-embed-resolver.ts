@@ -25,11 +25,14 @@ export interface NoteEmbedResult extends NoteEmbedRpcResult {
 export interface NoteEmbedOpenDocument {
   uri: URI;
   getText(): string;
+  isWithinLimit?(maxBytes: number): boolean;
 }
+
+export type BoundedMarkdownRead = string | null | { oversized: true };
 
 export interface NoteEmbedResolverDependencies {
   workspace: FoamWorkspace;
-  readMarkdown(uri: URI): Promise<string | null>;
+  readMarkdown(uri: URI, maxBytes: number): Promise<BoundedMarkdownRead>;
   getOpenDocument(uri: URI): NoteEmbedOpenDocument | undefined;
   maxContentBytes?: number;
 }
@@ -360,11 +363,28 @@ export function createNoteEmbedResolver({
 
     try {
       const openDocument = getOpenDocument(resource.uri);
+      if (
+        openDocument?.uri.isEqual(resource.uri) &&
+        openDocument.isWithinLimit?.(maxContentBytes) === false
+      ) {
+        return emptyResult('truncated', undefined, targetUri, displayTitle);
+      }
       const text = openDocument?.uri.isEqual(resource.uri)
         ? openDocument.getText()
-        : await readMarkdown(resource.uri);
+        : await readMarkdown(resource.uri, maxContentBytes);
       if (text === null || text === undefined) {
         return emptyResult('missing', 'note', targetUri, displayTitle);
+      }
+      if (typeof text !== 'string') {
+        return emptyResult('truncated', undefined, targetUri, displayTitle);
+      }
+      if (byteLength(text) > maxContentBytes) {
+        return {
+          status: 'truncated',
+          content: truncateUtf8(text, maxContentBytes),
+          targetUri,
+          displayTitle,
+        };
       }
       let content = text;
       if (fragment) {

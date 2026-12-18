@@ -141,6 +141,10 @@ interface RpcMethodMap {
     params: { destination: string };
     result: { opened: boolean };
   };
+  'embed.unsubscribe': {
+    params: { subscriptionId: string };
+    result: { unsubscribed: true };
+  };
 }
 
 interface HostEventMap {

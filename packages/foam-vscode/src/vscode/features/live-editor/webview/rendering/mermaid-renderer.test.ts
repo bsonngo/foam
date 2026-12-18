@@ -107,4 +107,46 @@ describe('default Mermaid renderer', () => {
     expect(mermaidMock.render).toHaveBeenCalledTimes(3);
     expect(hosts.every(host => host.removed)).toBe(true);
   });
+
+  test('skips a cancelled queued render while leaving the active render intact', async () => {
+    installDocument();
+    let releaseActive!: (value: { svg: string }) => void;
+    mermaidMock.render.mockImplementationOnce(
+      () =>
+        new Promise(resolve => {
+          releaseActive = resolve;
+        })
+    );
+    const render = defaultMermaidRenderer as unknown as (
+      id: string,
+      code: string,
+      dark: boolean,
+      signal: AbortSignal
+    ) => Promise<{ svg: string }>;
+    const activeController = new AbortController();
+    const queuedController = new AbortController();
+
+    const active = render(
+      'active',
+      'flowchart TD\nA-->B',
+      false,
+      activeController.signal
+    );
+    const queued = render(
+      'queued-stale',
+      'flowchart TD\nA-->C',
+      false,
+      queuedController.signal
+    );
+    await Promise.resolve();
+    expect(mermaidMock.render).toHaveBeenCalledTimes(1);
+
+    activeController.abort();
+    queuedController.abort();
+    releaseActive({ svg: '<svg id="active" />' });
+
+    await expect(active).resolves.toEqual({ svg: '<svg id="active" />' });
+    await expect(queued).rejects.toMatchObject({ name: 'AbortError' });
+    expect(mermaidMock.render).toHaveBeenCalledTimes(1);
+  });
 });

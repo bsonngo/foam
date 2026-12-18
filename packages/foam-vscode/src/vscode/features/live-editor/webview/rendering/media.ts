@@ -161,6 +161,14 @@ export function blockMedia(loader: MediaLoader) {
       return scan(state, 0, state.doc.length, Media);
     },
     update(value, tr) {
+      // Reconfiguration can initialize this field before the preview parser
+      // replaces the Source Mode syntax tree.
+      if (
+        !tr.docChanged &&
+        syntaxTree(tr.startState) !== syntaxTree(tr.state)
+      ) {
+        return scan(tr.state, 0, tr.state.doc.length, Media);
+      }
       const oldSource = tr.startState.field(imageSyntax, false);
       const newSource = tr.state.field(imageSyntax, false);
       if (!tr.docChanged && oldSource === newSource) return value;

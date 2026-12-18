@@ -39,6 +39,14 @@ export function createEmbedInvalidation(send: (ids: string[] | null) => void) {
         entry.pending = false;
       };
     },
+    untrack(id: string) {
+      entries.delete(id);
+      dirty.delete(id);
+      if (!dirty.size && !overflow && timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    },
     changed(uri: URI) {
       const target = key(uri);
       invalidate(id => {

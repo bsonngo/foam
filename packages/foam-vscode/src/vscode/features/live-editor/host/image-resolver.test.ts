@@ -17,7 +17,43 @@ import {
   isWithinRoot,
   readBoundedImage,
   resolveImageResource,
+  verifyOpenedImage,
 } from './image-resolver';
+
+test('rejects a path or opened-file identity changed after validation', () => {
+  const before = { dev: 10, ino: 20 };
+  const opened = { dev: 10, ino: 20 };
+  expect(() =>
+    verifyOpenedImage(
+      '/root',
+      '/root/cat.png',
+      '/root',
+      '/root/cat.png',
+      before,
+      opened
+    )
+  ).not.toThrow();
+  expect(() =>
+    verifyOpenedImage(
+      '/root',
+      '/root/cat.png',
+      '/root',
+      '/outside/cat.png',
+      before,
+      opened
+    )
+  ).toThrow();
+  expect(() =>
+    verifyOpenedImage(
+      '/root',
+      '/root/cat.png',
+      '/root',
+      '/root/cat.png',
+      before,
+      { dev: 10, ino: 21 }
+    )
+  ).toThrow();
+});
 
 const png = Buffer.from('89504e470d0a1a0a00000000', 'hex');
 const jpeg = Buffer.from('ffd8ffe000104a46494600', 'hex');

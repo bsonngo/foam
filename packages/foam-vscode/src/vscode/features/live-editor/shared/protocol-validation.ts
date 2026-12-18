@@ -294,6 +294,13 @@ export function isWebviewToHostMessage(
         Object.hasOwn(params, 'requestId') &&
         isId(params.requestId)
       );
+    case 'embed.unsubscribe':
+      return (
+        isRecord(params) &&
+        Reflect.ownKeys(params).length === 1 &&
+        Object.hasOwn(params, 'subscriptionId') &&
+        isEmbedSubscription(params.subscriptionId)
+      );
     default:
       return false;
   }
@@ -344,7 +351,8 @@ export function isHostToWebviewMessage(
     method !== 'media.cancel' &&
     method !== 'media.open' &&
     method !== 'embed.resolve' &&
-    method !== 'embed.open'
+    method !== 'embed.open' &&
+    method !== 'embed.unsubscribe'
   ) {
     return false;
   }
@@ -396,6 +404,14 @@ export function isHostToWebviewMessage(
       Reflect.ownKeys(result).length === 1 &&
       Object.hasOwn(result, 'opened') &&
       typeof result.opened === 'boolean'
+    );
+  }
+  if (method === 'embed.unsubscribe') {
+    return (
+      isRecord(result) &&
+      Reflect.ownKeys(result).length === 1 &&
+      Object.hasOwn(result, 'unsubscribed') &&
+      result.unsubscribed === true
     );
   }
   return isSnapshot(result);

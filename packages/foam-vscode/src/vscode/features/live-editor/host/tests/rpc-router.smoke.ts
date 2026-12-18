@@ -101,7 +101,8 @@ function noteEmbedRouter(
   resolve?: (destination: string) => Promise<EmbedResult>,
   sessionId: string = envelope.sessionId,
   open?: (uri: URI) => Promise<void>,
-  track?: (id: string) => (uri?: URI) => void
+  track?: (id: string) => (uri?: URI) => void,
+  untrack?: (id: string) => void
 ) {
   return createRpcRouter(
     sessionId,
@@ -117,7 +118,8 @@ function noteEmbedRouter(
     undefined,
     resolve,
     open,
-    track
+    track,
+    untrack
   );
 }
 
@@ -208,6 +210,35 @@ function embedRequest(sessionId: string = envelope.sessionId) {
     params: { destination: '![[target]]' },
   };
 }
+
+test('embed.unsubscribe is session-bound, ready-bound, and does not mutate the document', async () => {
+  const removed: string[] = [];
+  const router = noteEmbedRouter(
+    undefined,
+    envelope.sessionId,
+    undefined,
+    undefined,
+    id => removed.push(id)
+  );
+  const request = {
+    ...ready,
+    id: 'unsubscribe-1',
+    method: 'embed.unsubscribe',
+    params: { subscriptionId: 'embed-1' },
+  };
+
+  const early = await router.handle(request);
+  if (early?.ok !== false) fail('expected unavailable session');
+  equal(early.error.code, 'INVALID_SESSION');
+  await router.handle(ready);
+  equal(router.handle({ ...request, sessionId: 'stale-session' }), undefined);
+
+  const response = await router.handle(request);
+  if (response?.ok !== true || response.method !== 'embed.unsubscribe')
+    fail('expected unsubscribe response');
+  deepEqual(response.result, { unsubscribed: true });
+  deepEqual(removed, ['embed-1']);
+});
 
 test('embed.resolve requires the active session and propagates resolver statuses', async () => {
   const destinations: string[] = [];

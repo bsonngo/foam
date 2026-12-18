@@ -218,6 +218,11 @@ if (!sessionId) {
       embedSubscriptions.set(id, refresh);
       return () => {
         embedSubscriptions.delete(id);
+        if (!disposed) {
+          void rpc
+            .request('embed.unsubscribe', { subscriptionId: id })
+            .catch(() => {});
+        }
       };
     }
   );
@@ -364,13 +369,13 @@ if (!sessionId) {
   window.addEventListener(
     'unload',
     () => {
-      disposed = true;
       controls.abort();
       sync.dispose();
+      editor.view.destroy();
       images.dispose();
       media.dispose();
+      disposed = true;
       rpc.dispose();
-      editor.view.destroy();
     },
     { once: true }
   );

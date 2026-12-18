@@ -1,3 +1,5 @@
+import { constants } from 'node:fs';
+import type { Stats } from 'node:fs';
 import { open, realpath, stat } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import path from 'node:path';
@@ -58,6 +60,28 @@ export function isWithinRoot(
       !relative.startsWith(`..${paths.sep}`) &&
       !paths.isAbsolute(relative))
   );
+}
+
+/** Compare the file handle with the path validated before opening it. */
+export function verifyOpenedImage(
+  realRoot: string,
+  realTarget: string,
+  checkedRoot: string,
+  checkedTarget: string,
+  before: Pick<Stats, 'dev' | 'ino'>,
+  opened: Pick<Stats, 'dev' | 'ino'>
+): void {
+  if (
+    path.relative(realRoot, checkedRoot) ||
+    path.relative(realTarget, checkedTarget) ||
+    !isWithinRoot(checkedRoot, checkedTarget) ||
+    !before.ino ||
+    !opened.ino ||
+    before.dev !== opened.dev ||
+    before.ino !== opened.ino
+  ) {
+    throw new ImageResolveError('HOST_READ_FAILURE');
+  }
 }
 
 export function parseDestination(
@@ -214,9 +238,27 @@ export async function resolveImageResource(
     if (!metadata.isFile()) throw new ImageResolveError('UNSUPPORTED_TYPE');
     if (metadata.size > MAX_IMAGE_BYTES)
       throw new ImageResolveError('FILE_TOO_LARGE');
-    const handle = await open(realTarget, 'r');
+    const handle = await open(
+      realTarget,
+      constants.O_RDONLY |
+        (constants.O_NOFOLLOW ?? 0) |
+        (constants.O_NONBLOCK ?? 0)
+    );
     let bytes: Buffer;
     try {
+      const [opened, checkedRoot, checkedTarget] = await Promise.all([
+        handle.stat(),
+        realpath(root),
+        realpath(realTarget),
+      ]);
+      verifyOpenedImage(
+        realRoot,
+        realTarget,
+        checkedRoot,
+        checkedTarget,
+        metadata,
+        opened
+      );
       bytes = await readBoundedImage(handle);
     } finally {
       await handle.close();

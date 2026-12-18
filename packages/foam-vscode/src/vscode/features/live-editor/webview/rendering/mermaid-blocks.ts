@@ -3,6 +3,7 @@ import { StateField } from '@codemirror/state';
 import type { EditorState, Range } from '@codemirror/state';
 import { Decoration, EditorView } from '@codemirror/view';
 import type { DecorationSet } from '@codemirror/view';
+import { isDragSelecting } from './drag-selection';
 import {
   isMermaidSourceShown,
   mermaidSelectionIntersects,
@@ -75,7 +76,7 @@ function buildDecorations(
       );
       continue;
     }
-    if (mermaidSelectionIntersects(state, block)) {
+    if (!isDragSelecting(state) && mermaidSelectionIntersects(state, block)) {
       continue;
     }
     ranges.push(
@@ -123,11 +124,23 @@ export function createBlockMermaid(renderer?: MermaidRenderer) {
       const sourceStateChanged =
         tr.startState.field(mermaidSourceState, false) !==
         tr.state.field(mermaidSourceState, false);
+      const dragChanged =
+        isDragSelecting(tr.startState) !== isDragSelecting(tr.state);
+      const treeChanged = syntaxTree(tr.startState) !== syntaxTree(tr.state);
       if (
         !tr.docChanged &&
         !selectionChanged &&
         !sourceStateChanged &&
-        syntaxTree(tr.startState) === syntaxTree(tr.state)
+        !dragChanged &&
+        !treeChanged
+      ) {
+        return value;
+      }
+      if (
+        !tr.docChanged &&
+        !sourceStateChanged &&
+        !treeChanged &&
+        isDragSelecting(tr.state)
       ) {
         return value;
       }

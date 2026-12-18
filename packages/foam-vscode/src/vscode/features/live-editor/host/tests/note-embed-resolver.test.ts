@@ -5,7 +5,7 @@ import {
   URI,
 } from '@foam/core';
 import type { ResourceLink } from '@foam/core';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   createNoteEmbedResolver,
   NOTE_EMBED_MAX_DEPTH,
@@ -17,7 +17,17 @@ function createHarness(
   notes: Record<string, string>,
   options: {
     maxContentBytes?: number;
-    readMarkdown?: (uri: URI) => Promise<string | null>;
+    readMarkdown?: (
+      uri: URI,
+      maxBytes: number
+    ) => Promise<string | null | { oversized: true }>;
+    getOpenDocument?: (uri: URI) =>
+      | {
+          uri: URI;
+          getText(): string;
+          isWithinLimit(maxBytes: number): boolean;
+        }
+      | undefined;
   } = {}
 ) {
   const parser = createMarkdownParser();
@@ -35,10 +45,12 @@ function createHarness(
     workspace,
     readMarkdown:
       options.readMarkdown ?? (async uri => disk.get(uri.path) ?? null),
-    getOpenDocument: uri => {
-      const text = openDocuments.get(uri.path);
-      return text === undefined ? undefined : { uri, getText: () => text };
-    },
+    getOpenDocument:
+      options.getOpenDocument ??
+      (uri => {
+        const text = openDocuments.get(uri.path);
+        return text === undefined ? undefined : { uri, getText: () => text };
+      }),
     ...options,
   });
 
@@ -68,6 +80,57 @@ function createHarness(
 }
 
 describe('note embed resolver', () => {
+  it('rejects an oversized closed target before invoking the full reader, including fragments', async () => {
+    const readMarkdown = vi.fn(async (_uri: URI, maxBytes: number) => {
+      expect(maxBytes).toBe(12);
+      return { oversized: true as const };
+    });
+    const harness = createHarness(
+      { 'source.md': 'source', 'target.md': '# Heading\nBlock ^id' },
+      {
+        maxContentBytes: 12,
+        readMarkdown,
+      }
+    );
+    for (const destination of [
+      '![[target]]',
+      '![[target#Heading]]',
+      '![[target#^id]]',
+    ]) {
+      const result = await harness.resolve('source.md', destination);
+      expect(result.status).toBe('truncated');
+      expect(result.content).toBe('');
+    }
+    expect(readMarkdown).toHaveBeenCalledTimes(3);
+  });
+
+  it('rejects an oversized open target before getText and fragment parsing', async () => {
+    const getText = vi.fn(() => '# Heading\nBlock ^id');
+    const harness = createHarness(
+      { 'source.md': 'source', 'target.md': '# Heading' },
+      {
+        maxContentBytes: 12,
+        getOpenDocument: uri =>
+          uri.path.endsWith('target.md')
+            ? {
+                uri,
+                getText,
+                isWithinLimit: () => false,
+              }
+            : undefined,
+      }
+    );
+    for (const destination of [
+      '![[target]]',
+      '![[target#Heading]]',
+      '![[target#^id]]',
+    ]) {
+      expect((await harness.resolve('source.md', destination)).status).toBe(
+        'truncated'
+      );
+    }
+    expect(getText).not.toHaveBeenCalled();
+  });
   it('re-resolves heading and block from dirty changes, undo, redo and the saved disk snapshot', async () => {
     const original = '## Heading\n\nOld body ^block';
     const edited = 'New first line\n\n## Heading\n\nNew body ^block';

@@ -2,6 +2,7 @@ import { StateEffect, StateField } from '@codemirror/state';
 import type { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { syntaxTree } from '@codemirror/language';
+import { isDragSelecting } from './drag-selection';
 import { readMediaEmbed, readMediaLink } from './media';
 import { readMarkdownImage } from './images';
 
@@ -61,13 +62,20 @@ export const imageSyntax = StateField.define<ReadonlyMap<number, number>>({
   create: () => new Map(),
   update(value, tr) {
     const selectionChanged = !tr.startState.selection.eq(tr.newSelection);
+    const dragChanged =
+      isDragSelecting(tr.startState) !== isDragSelecting(tr.state);
+    const hasExplicitEffect = tr.effects.some(
+      effect => effect.is(showImageSyntax) || effect.is(hideImageSyntax)
+    );
     if (
       !tr.docChanged &&
       !selectionChanged &&
-      !tr.effects.some(
-        effect => effect.is(showImageSyntax) || effect.is(hideImageSyntax)
-      )
+      !dragChanged &&
+      !hasExplicitEffect
     ) {
+      return value;
+    }
+    if (!tr.docChanged && !hasExplicitEffect && isDragSelecting(tr.state)) {
       return value;
     }
     const next = new Map<number, number>();
@@ -84,11 +92,10 @@ export const imageSyntax = StateField.define<ReadonlyMap<number, number>>({
       }
     }
     if (
-      selectionChanged &&
+      (selectionChanged || dragChanged) &&
       !tr.docChanged &&
-      !tr.effects.some(
-        effect => effect.is(showImageSyntax) || effect.is(hideImageSyntax)
-      )
+      !hasExplicitEffect &&
+      !isDragSelecting(tr.state)
     ) {
       next.clear();
       for (const [from, to] of selectedSyntax(tr.startState, tr.newSelection)) {
@@ -109,7 +116,12 @@ function dismissOutsideSource(view: EditorView): void {
   // Dispatch after CodeMirror applies the native selection or composition.
   queueMicrotask(() => {
     const active = view.state.field(imageSyntax, false);
-    if (!active?.size || view.compositionStarted || !view.dom.isConnected)
+    if (
+      !active?.size ||
+      isDragSelecting(view.state) ||
+      view.compositionStarted ||
+      !view.dom.isConnected
+    )
       return;
     const inSource = [...active].some(([from, to]) =>
       view.state.selection.ranges.some(range =>

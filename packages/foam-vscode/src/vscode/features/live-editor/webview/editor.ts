@@ -22,6 +22,7 @@ import type { EditorViewConfig } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
 import { createEditorHistory, isLocalChange } from './document-sync';
 import { createLivePreview, livePreview } from './rendering';
+import { dragSelectionExtension } from './rendering/drag-selection';
 import { blockImages } from './rendering/block-images';
 import { imageSyntax, imageSyntaxInteraction } from './rendering/image-syntax';
 import type { ImageLoader } from './rendering/image-widget';
@@ -259,6 +260,7 @@ export const previewMode = [
     ...markdownConfig,
     extensions: [wikilinkSyntax, mediaEmbedSyntax, mathSyntax, noteEmbedSyntax],
   }),
+  dragSelectionExtension,
   imageSyntax,
   imageSyntaxInteraction,
   mathSourceState,

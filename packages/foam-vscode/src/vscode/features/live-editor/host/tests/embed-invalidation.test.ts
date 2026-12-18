@@ -61,3 +61,56 @@ test('covers changes during a pending resolution and ignores older dependency re
   vi.runAllTimers();
   expect(send).not.toHaveBeenCalled();
 });
+
+test('releases one subscription without invalidating other active embeds', () => {
+  vi.useFakeTimers();
+  const send = vi.fn();
+  const session = createEmbedInvalidation(send);
+  session.track('removed')(target);
+  session.track('active')(target);
+
+  session.untrack('removed');
+  session.changed(target);
+  vi.runAllTimers();
+
+  expect(send).toHaveBeenCalledExactlyOnceWith(['active']);
+});
+
+test('does not restore a released subscription when its pending resolver completes', () => {
+  vi.useFakeTimers();
+  const send = vi.fn();
+  const session = createEmbedInvalidation(send);
+  const finish = session.track('pending');
+
+  session.untrack('pending');
+  finish(target);
+  session.changed(target);
+  vi.runAllTimers();
+
+  expect(send).not.toHaveBeenCalled();
+});
+
+test('repeated mount and unmount stays bounded and preserves renamed target invalidation', () => {
+  vi.useFakeTimers();
+  const send = vi.fn();
+  const session = createEmbedInvalidation(send);
+  for (let index = 0; index < 600; index++) {
+    session.track(`embed-${index}`)(target);
+    session.untrack(`embed-${index}`);
+  }
+
+  session.track('old-target')(target);
+  session.changed(target);
+  vi.runAllTimers();
+  expect(send).toHaveBeenCalledExactlyOnceWith(['old-target']);
+
+  send.mockClear();
+  session.untrack('old-target');
+  session.track('renamed-target')(other);
+  session.changed(target);
+  vi.runAllTimers();
+  expect(send).not.toHaveBeenCalled();
+  session.changed(other);
+  vi.runAllTimers();
+  expect(send).toHaveBeenCalledExactlyOnceWith(['renamed-target']);
+});

@@ -191,7 +191,8 @@ export class LivePreviewEditorProvider
       async uri => {
         await vscode.window.showTextDocument(toVsCodeUri(uri));
       },
-      invalidation.track
+      invalidation.track,
+      invalidation.untrack
     );
     if (tracked.sessions++ === 0) {
       tracked.listeners.push(

@@ -766,14 +766,19 @@ describe('Mermaid security and SVG sanitization', () => {
 
     let measureRequests = 0;
 
+    let renderSignal: AbortSignal | undefined;
     const widget = new MermaidWidget(
       'flowchart TD\nA-->B',
       0,
       20,
-      () => pendingRender
+      (_id, _code, _dark, signal) => {
+        renderSignal = signal;
+        return pendingRender;
+      }
     );
     const dom = widget.toDOM(fakeView as never);
     widget.destroy(dom);
+    expect(renderSignal?.aborted).toBe(true);
     resolveRender({ svg: '<svg><g/></svg>' });
     await Promise.resolve();
     const diagram = dom.children[0].children[0];

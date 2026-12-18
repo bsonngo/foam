@@ -40,7 +40,8 @@ export function createRpcRouter(
   openMedia?: (destination: string, signal: AbortSignal) => Promise<void>,
   resolveEmbed?: (destination: string) => Promise<NoteEmbedResult>,
   openEmbedTarget?: (uri: URI) => Promise<void>,
-  trackEmbed?: (id: string) => (target?: URI) => void
+  trackEmbed?: (id: string) => (target?: URI) => void,
+  untrackEmbed?: (id: string) => void
 ) {
   let disposed = false;
   let ready = false;
@@ -104,7 +105,9 @@ export function createRpcRouter(
             });
           }
           if (
-            (method === 'embed.resolve' || method === 'embed.open') &&
+            (method === 'embed.resolve' ||
+              method === 'embed.open' ||
+              method === 'embed.unsubscribe') &&
             !ready
           ) {
             return failure({
@@ -252,6 +255,14 @@ export function createRpcRouter(
               };
               return { ...response, method, ok: true, result };
             }
+            case 'embed.unsubscribe':
+              untrackEmbed?.(request.params.subscriptionId);
+              return {
+                ...response,
+                method,
+                ok: true,
+                result: { unsubscribed: true },
+              };
           }
         } catch (error) {
           if (

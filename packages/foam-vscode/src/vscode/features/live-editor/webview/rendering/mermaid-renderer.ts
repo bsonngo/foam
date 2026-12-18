@@ -25,6 +25,10 @@ export const MERMAID_SECURITY_CONFIG = {
   ],
 };
 
+function cancelled(): DOMException {
+  return new DOMException('The Mermaid render was cancelled.', 'AbortError');
+}
+
 function createRenderHost(): HTMLDivElement {
   const host = document.createElement('div');
   host.setAttribute('aria-hidden', 'true');
@@ -50,9 +54,11 @@ function enqueueRender<T>(job: () => Promise<T>): Promise<T> {
 export const defaultMermaidRenderer: MermaidRenderer = async (
   id,
   code,
-  isDark
+  isDark,
+  signal
 ) => {
   return enqueueRender(async () => {
+    if (signal?.aborted) throw cancelled();
     const theme = isDark ? 'dark' : 'default';
     if (initializedTheme !== theme) {
       mermaid.initialize({

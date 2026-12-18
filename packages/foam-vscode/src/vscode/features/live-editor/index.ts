@@ -3,6 +3,7 @@ import { fromVsCodeUri } from '../../utils/vsc-utils';
 import type { Foam } from '@foam/core';
 import { LivePreviewEditorProvider } from './host/provider';
 import { createNoteEmbedResolver } from './host/note-embed-resolver';
+import { readBoundedMarkdown } from './host/bounded-markdown-reader';
 
 export default async function liveEditor(
   context: vscode.ExtensionContext,
@@ -19,13 +20,27 @@ export default async function liveEditor(
       foam,
       resolve: createNoteEmbedResolver({
         workspace: foam.workspace,
-        readMarkdown: uri => foam.workspace.readAsMarkdown(uri),
+        readMarkdown: (uri, maxBytes) =>
+          readBoundedMarkdown(uri, foam.workspace.roots, maxBytes),
         getOpenDocument: uri => {
           const document = vscode.workspace.textDocuments.find(open =>
             fromVsCodeUri(open.uri).isEqual(uri)
           );
           return document
-            ? { uri, getText: () => document.getText() }
+            ? {
+                uri,
+                getText: () => document.getText(),
+                isWithinLimit: (maxBytes: number) => {
+                  let length = 0;
+                  for (let line = 0; line < document.lineCount; line++) {
+                    length +=
+                      document.lineAt(line).range.end.character +
+                      (line ? 1 : 0);
+                    if (length > maxBytes) return false;
+                  }
+                  return true;
+                },
+              }
             : undefined;
         },
       }),

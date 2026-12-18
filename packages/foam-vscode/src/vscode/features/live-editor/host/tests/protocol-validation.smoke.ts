@@ -155,6 +155,41 @@ test('embed.resolve accepts only a bounded destination', () => {
   }
 });
 
+test('embed.unsubscribe accepts only an opaque subscription ID and validates its response', () => {
+  const request = {
+    ...ready,
+    id: 'unsubscribe-1',
+    method: 'embed.unsubscribe',
+    params: { subscriptionId: 'embed-12' },
+  };
+  equal(isWebviewToHostMessage(request), true);
+  equal(
+    isWebviewToHostMessage({
+      ...request,
+      params: { subscriptionId: 'C:/private/note.md' },
+    }),
+    false
+  );
+  equal(
+    isWebviewToHostMessage({
+      ...request,
+      params: { subscriptionId: 'embed-12', targetUri: 'file:///private' },
+    }),
+    false
+  );
+  equal(
+    isHostToWebviewMessage({
+      ...envelope,
+      type: 'response',
+      id: request.id,
+      method: request.method,
+      ok: true,
+      result: { unsubscribed: true },
+    }),
+    true
+  );
+});
+
 test('embed.open accepts a destination and rejects a client target URI', () => {
   const request = {
     ...ready,

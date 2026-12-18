@@ -73,7 +73,12 @@ async function withEditor(
     onChange: ReturnType<typeof vi.fn>
   ) => Promise<void>,
   open?: (destination: string) => Promise<void>,
-  subscribe?: (id: string, refresh: () => void) => () => void
+  subscribe?: (id: string, refresh: () => void) => () => void,
+  resources?: {
+    images: Parameters<typeof createEditor>[4];
+    media: Parameters<typeof createEditor>[5];
+    mermaid: Parameters<typeof createEditor>[7];
+  }
 ) {
   const window = new Window();
   vi.stubGlobal('document', window.document);
@@ -93,10 +98,10 @@ async function withEditor(
     doc,
     onChange,
     async () => {},
+    resources?.images,
+    resources?.media,
     undefined,
-    undefined,
-    undefined,
-    undefined,
+    resources?.mermaid,
     load,
     open,
     subscribe
@@ -113,6 +118,100 @@ async function withEditor(
 const cards = (view: ReturnType<typeof createEditor>['view']) => [
   ...view.contentDOM.querySelectorAll<HTMLElement>('.foam-note-embed'),
 ];
+
+test('keeps mixed widgets and document history aligned across edits and mode changes', async () => {
+  const doc = [
+    'Intro $x$',
+    '',
+    '![Image](./photo.png)',
+    '![[clip.wav]]',
+    '',
+    '$$x^2$$',
+    '',
+    '```mermaid',
+    'graph TD',
+    'A --> B',
+    '```',
+    '![[note]]',
+    '',
+    'End',
+  ].join('\n');
+  const selectors = [
+    '.foam-block-image',
+    '.foam-media-widget',
+    '.foam-math-inline',
+    '.foam-math-display',
+    '.foam-mermaid',
+    '.foam-note-embed',
+  ];
+  const releaseImage = vi.fn();
+  const releaseMedia = vi.fn();
+  const subscribe = vi.fn((_id: string, _refresh: () => void) => vi.fn());
+
+  await withEditor(
+    doc,
+    async () => ({ status: 'ok', content: 'Note body' }),
+    async (editor, onChange) => {
+      const { view } = editor;
+      const mounted = () =>
+        selectors.map(
+          selector => view.contentDOM.querySelectorAll(selector).length
+        );
+      expect(mounted()).toEqual([1, 1, 1, 1, 1, 1]);
+      await Promise.resolve();
+
+      editor.setEditable(true);
+      for (const char of ['a', 'b']) {
+        view.dispatch({
+          changes: { from: view.state.doc.length, insert: char },
+          userEvent: 'input.type',
+        });
+      }
+      expect(onChange).toHaveBeenCalledTimes(2);
+      const selection = { anchor: view.state.doc.length, head: 1 };
+      view.dispatch({ selection });
+      editor.setLivePreview(false, true);
+      expect(mounted()).toEqual([0, 0, 0, 0, 0, 0]);
+      expect(view.state.selection.main).toMatchObject(selection);
+      expect(view.state.doc.toString()).toBe(doc + 'ab');
+      expect(onChange).toHaveBeenCalledTimes(2);
+      expect(releaseImage).toHaveBeenCalledTimes(1);
+      expect(releaseMedia).toHaveBeenCalledTimes(1);
+      expect(subscribe.mock.results[0].value).toHaveBeenCalledTimes(1);
+
+      expect(undo(view)).toBe(true);
+      expect(view.state.doc.toString()).toBe(doc);
+      expect(redo(view)).toBe(true);
+      expect(view.state.doc.toString()).toBe(doc + 'ab');
+      view.dispatch({ selection: { anchor: 0 } });
+      editor.setLivePreview(true, false);
+      await vi.waitFor(() => expect(mounted()).toEqual([1, 1, 1, 1, 1, 1]));
+      expect(subscribe.mock.calls[1][0]).not.toBe(subscribe.mock.calls[0][0]);
+      expect(onChange).toHaveBeenCalledTimes(4);
+    },
+    undefined,
+    subscribe,
+    {
+      images: {
+        load: async () => ({
+          url: 'blob:image',
+          mime: 'image/png',
+          release: releaseImage,
+        }),
+      },
+      media: {
+        load: async () => ({
+          url: 'blob:media',
+          mime: 'audio/wav',
+          release: releaseMedia,
+        }),
+      },
+      mermaid: async () => ({
+        svg: '<svg xmlns="http://www.w3.org/2000/svg"/>',
+      }),
+    }
+  );
+});
 
 test('refreshes mounted embeds and ignores stale or destroyed refresh results', async () => {
   const listeners = new Map<string, () => void>();

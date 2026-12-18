@@ -700,7 +700,8 @@ export function sanitizeMermaidSvg(
 export type MermaidRenderer = (
   id: string,
   code: string,
-  isDark: boolean
+  isDark: boolean,
+  signal?: AbortSignal
 ) => Promise<{ svg: string }>;
 
 const MAX_MERMAID_ERROR_LINE_LENGTH = 240;
@@ -806,6 +807,7 @@ interface MermaidRenderState {
   cancelled: boolean;
   timer?: ReturnType<typeof setTimeout>;
   unsubscribe?: () => void;
+  renderController?: AbortController;
   generation: number;
 }
 
@@ -954,7 +956,17 @@ export class MermaidWidget extends WidgetType {
         renderState.timer = undefined;
       }
       if (!renderState.cancelled) {
-        void this.renderInto(container, diagram, renderState, doc, view);
+        renderState.renderController?.abort();
+        const controller = new AbortController();
+        renderState.renderController = controller;
+        void this.renderInto(
+          container,
+          diagram,
+          renderState,
+          doc,
+          view,
+          controller.signal
+        );
       }
     };
     let lastTheme = isDarkTheme(doc);
@@ -980,7 +992,8 @@ export class MermaidWidget extends WidgetType {
     diagram: HTMLElement,
     renderState: MermaidRenderState,
     doc: Document,
-    view: EditorView
+    view: EditorView,
+    signal: AbortSignal
   ): Promise<void> {
     const generation = ++renderState.generation;
     if (this.code.length > MAX_MERMAID_SOURCE_LENGTH) {
@@ -995,7 +1008,7 @@ export class MermaidWidget extends WidgetType {
     const diagramId = `foam-mermaid-${++nextDiagramId}`;
 
     try {
-      const { svg } = await this.renderer(diagramId, this.code, isDark);
+      const { svg } = await this.renderer(diagramId, this.code, isDark, signal);
       if (
         renderState.cancelled ||
         generation !== renderState.generation ||
@@ -1029,6 +1042,7 @@ export class MermaidWidget extends WidgetType {
     const state = this.activeRenders.get(dom);
     if (state) {
       state.cancelled = true;
+      state.renderController?.abort();
       if (state.timer !== undefined) clearTimeout(state.timer);
       state.unsubscribe?.();
       this.activeRenders.delete(dom);

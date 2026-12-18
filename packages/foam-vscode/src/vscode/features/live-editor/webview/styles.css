@@ -513,6 +513,14 @@ body.vscode-light .foam-code-end {
   block-size: auto;
 }
 
+.foam-block-image .foam-image-media img {
+  max-width: 100%;
+  width: auto;
+  height: auto;
+  max-height: min(70vh, 720px);
+  object-fit: contain;
+}
+
 .foam-image-error {
   box-sizing: border-box;
   max-inline-size: 100%;
@@ -617,13 +625,17 @@ body.vscode-light .foam-code-end {
 }
 
 .foam-media-widget video {
-  inline-size: min(100%, 640px);
-  block-size: auto;
-  aspect-ratio: auto 16 / 9;
+  max-width: min(100%, 960px);
+  width: auto;
+  height: auto;
+  max-height: min(70vh, 720px);
+  display: block;
 }
 
 .foam-media-widget audio {
-  inline-size: min(100%, 480px);
+  width: 100%;
+  max-width: 560px;
+  display: block;
 }
 
 .foam-media-status {
@@ -648,7 +660,8 @@ body.vscode-light .foam-code-end {
 }
 
 .foam-audio-widget.foam-media-error {
-  inline-size: min(100%, 480px);
+  width: 100%;
+  max-width: 560px;
 }
 
 .foam-video-widget.foam-media-error {
@@ -700,15 +713,25 @@ body.vscode-light .foam-code-end {
   box-sizing: border-box;
   position: relative;
   display: block;
-  inline-size: 100%;
-  max-inline-size: 100%;
+  width: 100%;
+  max-width: 100%;
   text-align: center;
   /* Keep display spacing inside the box CodeMirror measures. */
-  padding: 1.7em 0.75em 1.1em;
-  border: 1px solid
-    var(--vscode-editorWidget-border, var(--vscode-editor-foreground));
+  padding: 1.5em 4px 12px;
+  /* Transparent at rest; hover only recolours it, so geometry never changes. */
+  border: 1px solid transparent;
   border-radius: 0.3em;
-  overflow: clip;
+  overflow-x: auto;
+  overflow-y: hidden;
+  transition: border-color 120ms ease;
+}
+
+.foam-math-display:hover,
+.foam-math-display:focus-within {
+  border-color: var(
+    --vscode-editorWidget-border,
+    var(--vscode-editor-foreground)
+  );
 }
 
 .foam-math-source-button {
@@ -719,10 +742,12 @@ body.vscode-light .foam-code-end {
   opacity: 0;
   pointer-events: none;
   border: 0;
+  border-radius: 3px;
   padding: 0.15em 0.35em;
   color: var(--vscode-editor-foreground);
   background: var(--vscode-editorWidget-background);
   cursor: pointer;
+  transition: opacity 120ms ease;
 }
 
 .foam-math-display:hover .foam-math-source-button,
@@ -731,9 +756,16 @@ body.vscode-light .foam-code-end {
   pointer-events: auto;
 }
 
+.foam-math-source-button:focus-visible,
+.foam-mermaid-source-button:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+}
+
 .foam-math-display .katex-display {
-  margin: 0;
-  max-inline-size: 100%;
+  width: fit-content;
+  margin: 0 auto;
+  padding-inline: 0.5em;
+  box-sizing: border-box;
 }
 
 .foam-math-error {
@@ -744,33 +776,48 @@ body.vscode-light .foam-code-end {
 .foam-mermaid {
   box-sizing: border-box;
   display: block;
-  inline-size: 100%;
-  max-inline-size: 100%;
+  width: 100%;
+  max-width: 100%;
   /* CodeMirror measures the widget's border box, which excludes margins. */
-  padding-block: 0.35em;
+  padding: 12px 0;
 }
 
 .foam-mermaid-panel {
   position: relative;
-  padding: 1.5em 0.75em 0.75em;
-  border: 1px solid
-    var(--vscode-editorWidget-border, var(--vscode-editor-foreground));
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 960px;
+  padding: 1.5em 0.5em 0.5em;
+  /* Transparent at rest; hover only recolours it, so geometry never changes. */
+  border: 1px solid transparent;
   border-radius: 0.3em;
-  overflow: hidden;
+  transition: border-color 120ms ease;
+}
+
+.foam-mermaid:hover .foam-mermaid-panel,
+.foam-mermaid:focus-within .foam-mermaid-panel {
+  border-color: var(
+    --vscode-editorWidget-border,
+    var(--vscode-editor-foreground)
+  );
 }
 
 .foam-mermaid-diagram {
-  inline-size: 100%;
-  max-inline-size: 100%;
+  width: 100%;
+  max-width: 100%;
   overflow-x: auto;
-  text-align: center;
+  text-align: start;
 }
 
 .foam-mermaid-diagram svg {
   display: block;
-  margin: 0 auto;
+  margin: 0;
   max-inline-size: 100%;
   block-size: auto;
+}
+
+.foam-mermaid-diagram svg[style*='max-width'] {
+  inline-size: 10000px;
 }
 
 .foam-mermaid-source-button {
@@ -781,10 +828,12 @@ body.vscode-light .foam-code-end {
   opacity: 0;
   pointer-events: none;
   border: 0;
+  border-radius: 3px;
   padding: 0.15em 0.35em;
   color: var(--vscode-editor-foreground);
   background: var(--vscode-editorWidget-background);
   cursor: pointer;
+  transition: opacity 120ms ease;
 }
 
 .foam-mermaid:hover .foam-mermaid-source-button,
@@ -805,21 +854,34 @@ body.vscode-light .foam-code-end {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+@media (hover: none) {
+  .foam-math-source-button,
+  .foam-mermaid-source-button {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
 .foam-note-embed {
   box-sizing: border-box;
-  padding: 6px 10px;
-  border: 1px solid var(--vscode-editorWidget-border, currentColor);
-  border-radius: 4px;
-  background: var(--vscode-editorWidget-background);
+  width: 100%;
+  max-width: 960px;
+  padding: 2px 0 2px 14px;
+  border: 0;
+  border-inline-start: 2px solid
+    var(--vscode-textBlockQuote-border, var(--foam-accent));
+  border-radius: 0;
+  background: transparent;
   white-space: normal;
   overflow-wrap: anywhere;
 }
 
 .foam-note-embed header {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-block-size: 24px;
 }
 
 .foam-note-embed header[hidden] {
@@ -828,19 +890,59 @@ body.vscode-light .foam-code-end {
 
 .foam-note-embed header strong {
   font-size: 0.85em;
+  font-weight: 600;
+  color: var(--vscode-descriptionForeground, currentColor);
 }
 
 .foam-note-embed header button {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  inline-size: 24px;
+  block-size: 24px;
   margin-inline-start: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  color: var(--vscode-descriptionForeground, currentColor);
+  background: transparent;
+  font: 14px/1 sans-serif;
+  opacity: 0.55;
+  cursor: pointer;
+  transition: opacity 120ms ease, background-color 120ms ease;
+}
+
+.foam-note-embed:hover header button,
+.foam-note-embed header button:focus-visible {
+  opacity: 1;
+}
+
+.foam-note-embed header button:hover {
+  color: var(--vscode-editor-foreground);
+  background: var(--vscode-toolbar-hoverBackground, transparent);
+}
+
+.foam-note-embed header button:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: 1px;
 }
 
 .foam-note-embed-status {
   color: var(--vscode-descriptionForeground);
-  text-align: center;
+  text-align: start;
 }
 
 .foam-note-embed-task {
   list-style: none;
+}
+
+.foam-note-embed-content {
+  max-height: min(600px, 70vh);
+  overflow-y: auto;
+  overflow-x: auto;
+  min-width: 0;
+  /* Keep the internal scrollbar clear of the text. */
+  padding-inline-end: 8px;
 }
 
 .foam-note-embed-content > :first-child {
@@ -851,6 +953,13 @@ body.vscode-light .foam-code-end {
   margin-bottom: 0;
 }
 
+.foam-note-embed-content table {
+  border-collapse: collapse;
+  max-width: 100%;
+}
+
 .foam-note-embed-content pre {
+  overflow-x: auto;
+  max-width: 100%;
   white-space: pre-wrap;
 }
