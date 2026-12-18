@@ -608,6 +608,12 @@ body.vscode-light .foam-code-end {
   text-decoration: underline;
 }
 
+.cm-content.foam-link-navigable,
+.cm-content.foam-link-navigable .foam-link,
+.cm-content.foam-link-navigable .foam-wikilink {
+  cursor: pointer;
+}
+
 .foam-media-widget {
   /* Keep editor spacing inside the box measured by CodeMirror. */
   --foam-media-block-spacing: 0.25em;

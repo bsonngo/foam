@@ -638,3 +638,66 @@ test('media resolve validates the copied ArrayBuffer, MIME and size', () => {
     equal(isHostToWebviewMessage({ ...response, result }), false);
   }
 });
+
+test('link.open validates revision, position and narrow status outcomes', () => {
+  const openLink = {
+    ...ready,
+    method: 'link.open',
+    params: {
+      revision: base,
+      position: { line: 0, character: 4 },
+    },
+  };
+  equal(isWebviewToHostMessage(openLink), true);
+  for (const params of [
+    {},
+    { revision: base },
+    { position: { line: 0, character: 4 } },
+    { revision: { ...base, version: -1 }, position: { line: 0, character: 4 } },
+    { revision: base, position: { line: -1, character: 0 } },
+    {
+      revision: base,
+      position: { line: 0, character: 4 },
+      uri: 'file:///etc/passwd',
+    },
+    {
+      revision: base,
+      position: { line: 0, character: 4 },
+      command: 'vscode.open',
+    },
+  ]) {
+    equal(isWebviewToHostMessage({ ...openLink, params }), false);
+  }
+
+  for (const status of [
+    'opened',
+    'unsupported',
+    'missing',
+    'ambiguous',
+    'stale',
+    'error',
+  ]) {
+    equal(
+      isHostToWebviewMessage({
+        ...readyResponse,
+        method: 'link.open',
+        result: { status },
+      }),
+      true
+    );
+  }
+  for (const result of [
+    {},
+    { status: 'created' },
+    { status: 'opened', targetUri: 'file:///workspace/note.md' },
+  ]) {
+    equal(
+      isHostToWebviewMessage({
+        ...readyResponse,
+        method: 'link.open',
+        result,
+      }),
+      false
+    );
+  }
+});

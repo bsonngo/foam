@@ -1,7 +1,8 @@
 import * as vscode from 'vscode';
-import { fromVsCodeUri } from '../../utils/vsc-utils';
+import { fromVsCodeUri, toVsCodeUri } from '../../utils/vsc-utils';
 import type { Foam } from '@foam/core';
 import { LivePreviewEditorProvider } from './host/provider';
+import { createLinkNavigator } from './host/link-navigator';
 import { createNoteEmbedResolver } from './host/note-embed-resolver';
 import { readBoundedMarkdown } from './host/bounded-markdown-reader';
 
@@ -13,11 +14,19 @@ export default async function liveEditor(
     | Promise<{
         foam: Foam;
         resolve: ReturnType<typeof createNoteEmbedResolver>;
+        openLink: ReturnType<typeof createLinkNavigator>;
       }>
     | undefined;
   const getResolverState = () =>
     (resolverState ??= foamPromise.then(foam => ({
       foam,
+      openLink: createLinkNavigator({
+        workspace: foam.workspace,
+        parser: foam.services.parser,
+        openUri: async uri => {
+          await vscode.commands.executeCommand('vscode.open', toVsCodeUri(uri));
+        },
+      }),
       resolve: createNoteEmbedResolver({
         workspace: foam.workspace,
         readMarkdown: (uri, maxBytes) =>
@@ -87,6 +96,14 @@ export default async function liveEditor(
         disposed = true;
         for (const listener of listeners) listener.dispose();
       });
+    },
+    async (document, position) => {
+      const { openLink } = await getResolverState();
+      return openLink(
+        fromVsCodeUri(document.uri),
+        document.getText(),
+        position
+      );
     }
   );
 

@@ -224,6 +224,12 @@ if (!sessionId) {
             .catch(() => {});
         }
       };
+    },
+    position => {
+      const revision = sync.currentRevision;
+      if (!disposed && revision) {
+        void rpc.request('link.open', { revision, position }).catch(() => {});
+      }
     }
   );
   container.prepend(createEditorMenu(editor, controls.signal));

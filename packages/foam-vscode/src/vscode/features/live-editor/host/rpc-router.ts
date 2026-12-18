@@ -1,13 +1,16 @@
 import type { URI } from '@foam/core';
 import { PROTOCOL_VERSION, RPC_CHANNEL } from '../shared/protocol';
 import type {
+  LinkOpenStatus,
   MediaResult,
   NoteEmbedRpcResult,
   RpcError,
   RpcRequest,
   RpcResponse,
+  TextPosition,
 } from '../shared/protocol';
 import { isWebviewToHostMessage } from '../shared/protocol-validation';
+import { sameRevision } from '../shared/text-changes';
 import { DocumentSyncError } from './document-sync';
 import type { DocumentSyncSession } from './document-sync';
 import { ImageResolveError } from './image-resolver';
@@ -41,7 +44,8 @@ export function createRpcRouter(
   resolveEmbed?: (destination: string) => Promise<NoteEmbedResult>,
   openEmbedTarget?: (uri: URI) => Promise<void>,
   trackEmbed?: (id: string) => (target?: URI) => void,
-  untrackEmbed?: (id: string) => void
+  untrackEmbed?: (id: string) => void,
+  openLink?: (position: TextPosition) => Promise<LinkOpenStatus>
 ) {
   let disposed = false;
   let ready = false;
@@ -107,7 +111,8 @@ export function createRpcRouter(
           if (
             (method === 'embed.resolve' ||
               method === 'embed.open' ||
-              method === 'embed.unsubscribe') &&
+              method === 'embed.unsubscribe' ||
+              method === 'link.open') &&
             !ready
           ) {
             return failure({
@@ -263,6 +268,42 @@ export function createRpcRouter(
                 ok: true,
                 result: { unsubscribed: true },
               };
+            case 'link.open': {
+              let currentRevision;
+              try {
+                currentRevision = document.getSnapshot().revision;
+              } catch {
+                return {
+                  ...response,
+                  method,
+                  ok: true,
+                  result: { status: 'stale' },
+                };
+              }
+              if (!sameRevision(request.params.revision, currentRevision)) {
+                return {
+                  ...response,
+                  method,
+                  ok: true,
+                  result: { status: 'stale' },
+                };
+              }
+              if (!openLink) {
+                return {
+                  ...response,
+                  method,
+                  ok: true,
+                  result: { status: 'error' },
+                };
+              }
+              const status = await openLink(request.params.position);
+              return {
+                ...response,
+                method,
+                ok: true,
+                result: { status: disposed ? 'stale' : status },
+              };
+            }
           }
         } catch (error) {
           if (
@@ -292,6 +333,14 @@ export function createRpcRouter(
               code: 'EMBED_RESOLVE_FAILURE',
               message: 'The note embed could not be resolved.',
             });
+          }
+          if (request.method === 'link.open') {
+            return {
+              ...response,
+              method: 'link.open',
+              ok: true,
+              result: { status: 'error' },
+            };
           }
           return failure(toRpcError(error));
         }

@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import { PROTOCOL_VERSION, RPC_CHANNEL } from '../shared/protocol';
+import type { LinkOpenStatus, TextPosition } from '../shared/protocol';
 import { createDocumentSync } from './document-sync';
 import { createRpcRouter } from './rpc-router';
 import { getWebviewHtml } from './webview-html';
@@ -16,6 +17,11 @@ type ResolveEmbed = (
   document: vscode.TextDocument,
   destination: string
 ) => Promise<NoteEmbedResult>;
+
+type OpenLink = (
+  document: vscode.TextDocument,
+  position: TextPosition
+) => Promise<LinkOpenStatus>;
 
 function trackDocument(document: vscode.TextDocument) {
   const sync = createDocumentSync(
@@ -66,7 +72,8 @@ export class LivePreviewEditorProvider
     private readonly resolveEmbed?: ResolveEmbed,
     private readonly watchEmbedIndex?: (
       onChange: (uri?: URI) => void
-    ) => vscode.Disposable
+    ) => vscode.Disposable,
+    private readonly openLink?: OpenLink
   ) {}
 
   resolveCustomTextEditor(
@@ -192,7 +199,8 @@ export class LivePreviewEditorProvider
         await vscode.window.showTextDocument(toVsCodeUri(uri));
       },
       invalidation.track,
-      invalidation.untrack
+      invalidation.untrack,
+      this.openLink ? position => this.openLink!(document, position) : undefined
     );
     if (tracked.sessions++ === 0) {
       tracked.listeners.push(

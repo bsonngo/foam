@@ -20,6 +20,7 @@ import {
 } from '@codemirror/view';
 import type { EditorViewConfig } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
+import type { TextPosition } from '../shared/protocol';
 import { createEditorHistory, isLocalChange } from './document-sync';
 import { createLivePreview, livePreview } from './rendering';
 import { dragSelectionExtension } from './rendering/drag-selection';
@@ -31,6 +32,7 @@ import { mediaEmbedSyntax } from './rendering/media';
 import { mediaLinkInteractions } from './rendering/media-links';
 import type { MediaLoader } from './rendering/media-widget';
 import { codeLanguage } from './rendering/languages';
+import { linkNavigationExtension } from './rendering/link-navigation';
 import { wikilinkSyntax } from './rendering/links';
 import { mathSourceState, mathSyntax } from './rendering/math';
 import { blockMath } from './rendering/math-blocks';
@@ -339,7 +341,8 @@ export function createEditor(
   mermaidRenderer?: MermaidRenderer,
   resolveEmbed?: NoteEmbedLoader,
   openEmbed?: (destination: string) => Promise<void>,
-  subscribeEmbed?: NoteEmbedSubscription
+  subscribeEmbed?: NoteEmbedSubscription,
+  openLink?: (position: TextPosition) => void
 ) {
   const editing = new Compartment();
   const preview = new Compartment();
@@ -368,6 +371,7 @@ export function createEditor(
       editorKeymap(onSave),
       EditorView.lineWrapping,
       webviewDragSelection,
+      ...(openLink ? [linkNavigationExtension(openLink)] : []),
       editorTheme,
       syntaxHighlighting(highlightStyle),
       EditorView.updateListener.of(update => {

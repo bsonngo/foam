@@ -38,6 +38,17 @@ function isEmbedSubscription(value: unknown): value is string {
   return typeof value === 'string' && /^embed-[0-9]{1,15}$/.test(value);
 }
 
+function isLinkOpenStatus(value: unknown): boolean {
+  return (
+    value === 'opened' ||
+    value === 'unsupported' ||
+    value === 'missing' ||
+    value === 'ambiguous' ||
+    value === 'stale' ||
+    value === 'error'
+  );
+}
+
 function isId(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0;
 }
@@ -301,6 +312,15 @@ export function isWebviewToHostMessage(
         Object.hasOwn(params, 'subscriptionId') &&
         isEmbedSubscription(params.subscriptionId)
       );
+    case 'link.open':
+      return (
+        isRecord(params) &&
+        Reflect.ownKeys(params).length === 2 &&
+        Object.hasOwn(params, 'revision') &&
+        Object.hasOwn(params, 'position') &&
+        isRevision(params.revision) &&
+        isPosition(params.position)
+      );
     default:
       return false;
   }
@@ -352,7 +372,8 @@ export function isHostToWebviewMessage(
     method !== 'media.open' &&
     method !== 'embed.resolve' &&
     method !== 'embed.open' &&
-    method !== 'embed.unsubscribe'
+    method !== 'embed.unsubscribe' &&
+    method !== 'link.open'
   ) {
     return false;
   }
@@ -412,6 +433,14 @@ export function isHostToWebviewMessage(
       Reflect.ownKeys(result).length === 1 &&
       Object.hasOwn(result, 'unsubscribed') &&
       result.unsubscribed === true
+    );
+  }
+  if (method === 'link.open') {
+    return (
+      isRecord(result) &&
+      Reflect.ownKeys(result).length === 1 &&
+      Object.hasOwn(result, 'status') &&
+      isLinkOpenStatus(result.status)
     );
   }
   return isSnapshot(result);

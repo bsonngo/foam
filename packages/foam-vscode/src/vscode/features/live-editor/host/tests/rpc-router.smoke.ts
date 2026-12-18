@@ -745,3 +745,64 @@ test('does not reveal host exception details from image resolution', async () =>
     message: 'The image could not be read.',
   });
 });
+
+test('link.open requires handshake, validates revision and session, and hides host errors', async () => {
+  const received: Array<{ line: number; character: number }> = [];
+  let currentVersion = snapshot.revision.version;
+  const router = createRpcRouter(
+    envelope.sessionId,
+    {
+      getSnapshot: () => ({
+        ...snapshot,
+        revision: { ...snapshot.revision, version: currentVersion },
+      }),
+      reload: async () => snapshot,
+      apply: () => fail('Unexpected edit'),
+      save: () => fail('Unexpected save'),
+      dispose: () => {},
+    },
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    async position => {
+      received.push(position);
+      return 'opened';
+    }
+  );
+  const request = {
+    ...envelope,
+    type: 'request',
+    id: 'link-1',
+    method: 'link.open',
+    params: {
+      revision: snapshot.revision,
+      position: { line: 0, character: 4 },
+    },
+  } as const;
+
+  const before = await router.handle(request);
+  if (before?.ok !== false) fail('expected invalid session before handshake');
+  equal(before.error.code, 'INVALID_SESSION');
+
+  await router.handle(ready);
+  equal(router.handle({ ...request, sessionId: 'other' }), undefined);
+
+  const ok = await router.handle(request);
+  if (ok?.ok !== true || ok.method !== 'link.open') fail('expected link.open');
+  deepEqual(ok.result, { status: 'opened' });
+  deepEqual(received, [{ line: 0, character: 4 }]);
+
+  currentVersion++;
+  const stale = await router.handle(request);
+  if (stale?.ok !== true || stale.method !== 'link.open')
+    fail('expected stale response');
+  deepEqual(stale.result, { status: 'stale' });
+  equal(received.length, 1);
+
+  router.dispose();
+  equal(router.handle(request), undefined);
+});

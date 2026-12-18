@@ -24,6 +24,14 @@ export type NoteEmbedStatus =
 
 export type NoteEmbedReason = 'note' | 'fragment' | 'path' | 'scheme' | 'read';
 
+export type LinkOpenStatus =
+  | 'opened'
+  | 'unsupported'
+  | 'missing'
+  | 'ambiguous'
+  | 'stale'
+  | 'error';
+
 /** Markdown source returned by the Host note embed resolver. */
 export interface NoteEmbedRpcResult {
   status: NoteEmbedStatus;
@@ -144,6 +152,10 @@ interface RpcMethodMap {
   'embed.unsubscribe': {
     params: { subscriptionId: string };
     result: { unsubscribed: true };
+  };
+  'link.open': {
+    params: { revision: DocumentRevision; position: TextPosition };
+    result: { status: LinkOpenStatus };
   };
 }
 

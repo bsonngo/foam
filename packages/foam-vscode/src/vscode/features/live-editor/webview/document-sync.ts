@@ -309,6 +309,20 @@ export function createWebviewSync(options: SyncOptions) {
       }
     },
 
+    get currentRevision(): DocumentRevision | undefined {
+      if (
+        !disposed &&
+        (status === 'Synced' || status === 'Saved') &&
+        !inFlight &&
+        !pending &&
+        baseRevision &&
+        baseDoc?.eq(options.getDoc())
+      ) {
+        return baseRevision;
+      }
+      return undefined;
+    },
+
     initialize(snapshot: DocumentSnapshot, draft: Draft | undefined): void {
       if (disposed || status !== 'Loading') {
         return;
