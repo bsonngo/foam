@@ -881,3 +881,193 @@ test('completion.provide validates request parameters and bounded wire-safe resp
     );
   }
 });
+
+test('hover.provide validates request params and bounded hover results', () => {
+  const request = {
+    ...envelope,
+    type: 'request',
+    id: 'hover-1',
+    method: 'hover.provide',
+    params: {
+      revision: base,
+      position: { line: 0, character: 4 },
+    },
+  };
+  equal(isWebviewToHostMessage(request), true);
+  equal(
+    isWebviewToHostMessage({
+      ...request,
+      params: { ...request.params, extra: true },
+    }),
+    false
+  );
+  equal(
+    isWebviewToHostMessage({
+      ...request,
+      params: { revision: base, position: { line: -1, character: 0 } },
+    }),
+    false
+  );
+
+  const validRange = {
+    start: { line: 0, character: 2 },
+    end: { line: 0, character: 10 },
+  };
+  for (const result of [
+    { status: 'none' },
+    { status: 'stale' },
+    { status: 'error' },
+    {
+      status: 'ok',
+      kind: 'note',
+      range: validRange,
+      title: 'Target Note',
+      subtitle: 'folder/target.md',
+      content: 'Preview body',
+      truncated: false,
+    },
+    {
+      status: 'ok',
+      kind: 'section',
+      range: validRange,
+      title: 'Target Note › Heading',
+      content: 'Section body',
+      truncated: true,
+      extraLines: 12,
+    },
+    {
+      status: 'ok',
+      kind: 'block',
+      range: validRange,
+      title: 'Target Note › ^blk-1',
+      content: 'Block body',
+      truncated: false,
+    },
+    {
+      status: 'ok',
+      kind: 'media',
+      range: validRange,
+      title: 'diagram.png',
+      subtitle: 'Image • assets/diagram.png',
+    },
+    {
+      status: 'ok',
+      kind: 'ambiguous',
+      range: validRange,
+      title: 'dup',
+      candidates: ['a/dup.md', 'b/dup.md'],
+      totalCandidates: 2,
+    },
+    {
+      status: 'ok',
+      kind: 'missing',
+      range: validRange,
+      title: 'missing',
+      reason: 'note',
+    },
+    {
+      status: 'ok',
+      kind: 'missing',
+      range: validRange,
+      title: 'target#Unknown',
+      reason: 'fragment',
+    },
+  ]) {
+    equal(
+      isHostToWebviewMessage({
+        ...readyResponse,
+        method: 'hover.provide',
+        result,
+      }),
+      true
+    );
+  }
+
+  for (const result of [
+    { status: 'none', extra: 1 },
+    {
+      status: 'ok',
+      kind: 'note',
+      range: {
+        start: { line: 0, character: 10 },
+        end: { line: 0, character: 2 },
+      },
+      title: 'Target',
+      content: 'Body',
+      truncated: false,
+    },
+    {
+      status: 'ok',
+      kind: 'note',
+      range: validRange,
+      title: 't'.repeat(513),
+      content: 'Body',
+      truncated: false,
+    },
+    {
+      status: 'ok',
+      kind: 'note',
+      range: validRange,
+      title: 'Target',
+      subtitle: 's'.repeat(513),
+      content: 'Body',
+      truncated: false,
+    },
+    {
+      status: 'ok',
+      kind: 'note',
+      range: validRange,
+      title: 'Target',
+      content: 'x'.repeat(16 * 1024 + 1),
+      truncated: true,
+    },
+    {
+      status: 'ok',
+      kind: 'note',
+      range: validRange,
+      title: 'Target',
+      content: 'Body',
+      truncated: false,
+      targetUri: 'file:///secret',
+    },
+    {
+      status: 'ok',
+      kind: 'ambiguous',
+      range: validRange,
+      title: 'dup',
+      candidates: ['a.md', 'b.md', 'c.md', 'd.md', 'e.md', 'f.md'],
+      totalCandidates: 6,
+    },
+    {
+      status: 'ok',
+      kind: 'ambiguous',
+      range: validRange,
+      title: 'dup',
+      candidates: ['a.md', 'b.md'],
+      totalCandidates: 1,
+    },
+    {
+      status: 'ok',
+      kind: 'missing',
+      range: validRange,
+      title: 'missing',
+      reason: 'other',
+    },
+    {
+      status: 'ok',
+      kind: 'media',
+      range: validRange,
+      title: 'pic.png',
+      bytes: 'abc',
+    },
+  ]) {
+    equal(
+      isHostToWebviewMessage({
+        ...readyResponse,
+        method: 'hover.provide',
+        result,
+      }),
+      false
+    );
+  }
+});

@@ -907,3 +907,125 @@ test('completion.provide requires handshake, validates revision and session, dro
   equal(await inFlight, undefined);
   equal(router.handle(request), undefined);
 });
+
+test('hover.provide requires handshake, validates revision before and after async work, drops disposed, and hides errors', async () => {
+  const received: Array<{ line: number; character: number }> = [];
+  let currentVersion = snapshot.revision.version;
+  let resolvePending: ((value: { status: 'none' }) => void) | undefined;
+  const router = createRpcRouter(
+    envelope.sessionId,
+    {
+      getSnapshot: () => ({
+        ...snapshot,
+        revision: { ...snapshot.revision, version: currentVersion },
+      }),
+      reload: async () => snapshot,
+      apply: () => fail('Unexpected edit'),
+      save: () => fail('Unexpected save'),
+      dispose: () => {},
+    },
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    async position => {
+      received.push(position);
+      if (position.line === 9) {
+        throw new Error('C:\\private\\secret-path');
+      }
+      if (position.line === 8) {
+        return new Promise(resolve => {
+          resolvePending = resolve;
+        });
+      }
+      if (position.line === 7) {
+        // Simulate document advancing while async hover resolution is in flight.
+        currentVersion++;
+      }
+      return {
+        status: 'ok',
+        kind: 'note',
+        range: {
+          start: { line: 0, character: 2 },
+          end: { line: 0, character: 10 },
+        },
+        title: 'Target',
+        content: 'Preview content',
+        truncated: false,
+      };
+    }
+  );
+
+  const request = {
+    ...envelope,
+    type: 'request',
+    id: 'hover-1',
+    method: 'hover.provide',
+    params: {
+      revision: snapshot.revision,
+      position: { line: 0, character: 4 },
+    },
+  } as const;
+
+  const early = await router.handle(request);
+  if (early?.ok !== false) fail('expected INVALID_SESSION');
+  equal(early.error.code, 'INVALID_SESSION');
+
+  await router.handle(ready);
+  equal(router.handle({ ...request, sessionId: 'other' }), undefined);
+
+  const ok = await router.handle(request);
+  if (ok?.ok !== true || ok.method !== 'hover.provide')
+    fail('expected hover.provide');
+  equal(ok.result.status, 'ok');
+  deepEqual(received, [{ line: 0, character: 4 }]);
+
+  currentVersion++;
+  const staleBefore = await router.handle(request);
+  if (staleBefore?.ok !== true || staleBefore.method !== 'hover.provide')
+    fail('expected stale before');
+  deepEqual(staleBefore.result, { status: 'stale' });
+  equal(received.length, 1);
+
+  const staleAfter = await router.handle({
+    ...request,
+    id: 'hover-stale-after',
+    params: {
+      revision: { ...snapshot.revision, version: currentVersion },
+      position: { line: 7, character: 0 },
+    },
+  });
+  if (staleAfter?.ok !== true || staleAfter.method !== 'hover.provide')
+    fail('expected stale after');
+  deepEqual(staleAfter.result, { status: 'stale' });
+
+  const errored = await router.handle({
+    ...request,
+    id: 'hover-err',
+    params: {
+      revision: { ...snapshot.revision, version: currentVersion },
+      position: { line: 9, character: 0 },
+    },
+  });
+  if (errored?.ok !== true || errored.method !== 'hover.provide')
+    fail('expected safe error status');
+  deepEqual(errored.result, { status: 'error' });
+
+  const inFlight = router.handle({
+    ...request,
+    id: 'hover-dispose',
+    params: {
+      revision: { ...snapshot.revision, version: currentVersion },
+      position: { line: 8, character: 0 },
+    },
+  });
+  router.dispose();
+  resolvePending?.({ status: 'none' });
+  equal(await inFlight, undefined);
+  equal(router.handle(request), undefined);
+});

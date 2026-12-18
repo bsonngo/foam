@@ -2,6 +2,13 @@ import {
   MAX_COMPLETION_ITEMS,
   MAX_COMPLETION_PAYLOAD_BYTES,
   MAX_COMPLETION_TEXT_LENGTH,
+  MAX_HOVER_CANDIDATES,
+  MAX_HOVER_CANDIDATE_LENGTH,
+  MAX_HOVER_CONTENT_BYTES,
+  MAX_HOVER_LINES,
+  MAX_HOVER_PAYLOAD_BYTES,
+  MAX_HOVER_SUBTITLE_LENGTH,
+  MAX_HOVER_TITLE_LENGTH,
   MAX_IMAGE_BYTES,
   MAX_IMAGE_DESTINATION_LENGTH,
   MAX_EMBED_CONTENT_BYTES,
@@ -21,6 +28,7 @@ import type {
   DocumentSnapshot,
   DocumentStatus,
   HostToWebviewMessage,
+  HoverProvideResult,
   MediaResult,
   NoteEmbedRpcResult,
   RpcError,
@@ -126,6 +134,148 @@ function isCompletionResult(value: unknown): value is CompletionProvideResult {
   return (
     new TextEncoder().encode(JSON.stringify(value.items)).byteLength <=
     MAX_COMPLETION_PAYLOAD_BYTES
+  );
+}
+
+function hasOnlyAllowedKeys(
+  value: Record<string, unknown>,
+  allowedKeys: ReadonlySet<string>
+): boolean {
+  return Reflect.ownKeys(value).every(
+    key => typeof key === 'string' && allowedKeys.has(key)
+  );
+}
+
+function isBoundedString(
+  value: unknown,
+  maxLength: number,
+  allowEmpty = false
+): value is string {
+  return (
+    typeof value === 'string' &&
+    (allowEmpty || value.length > 0) &&
+    value.length <= maxLength &&
+    !value.includes('\r')
+  );
+}
+
+function isHoverResult(value: unknown): value is HoverProvideResult {
+  if (!isRecord(value) || !Object.hasOwn(value, 'status')) {
+    return false;
+  }
+  if (
+    value.status === 'none' ||
+    value.status === 'stale' ||
+    value.status === 'error'
+  ) {
+    return Reflect.ownKeys(value).length === 1;
+  }
+  if (
+    value.status !== 'ok' ||
+    !Object.hasOwn(value, 'kind') ||
+    !Object.hasOwn(value, 'range') ||
+    !Object.hasOwn(value, 'title') ||
+    !isRange(value.range) ||
+    !isBoundedString(value.title, MAX_HOVER_TITLE_LENGTH)
+  ) {
+    return false;
+  }
+
+  switch (value.kind) {
+    case 'note':
+    case 'section':
+    case 'block': {
+      const allowed = new Set([
+        'status',
+        'kind',
+        'range',
+        'title',
+        'subtitle',
+        'content',
+        'truncated',
+        'extraLines',
+      ]);
+      if (
+        !hasOnlyAllowedKeys(value, allowed) ||
+        typeof value.truncated !== 'boolean' ||
+        typeof value.content !== 'string' ||
+        value.content.includes('\r') ||
+        new TextEncoder().encode(value.content).byteLength >
+          MAX_HOVER_CONTENT_BYTES
+      ) {
+        return false;
+      }
+      if (
+        value.content.length > 0 &&
+        value.content.split('\n').length > MAX_HOVER_LINES
+      ) {
+        return false;
+      }
+      if (
+        Object.hasOwn(value, 'subtitle') &&
+        !isBoundedString(value.subtitle, MAX_HOVER_SUBTITLE_LENGTH)
+      ) {
+        return false;
+      }
+      if (
+        Object.hasOwn(value, 'extraLines') &&
+        !isNonNegativeInteger(value.extraLines)
+      ) {
+        return false;
+      }
+      break;
+    }
+    case 'media': {
+      const allowed = new Set(['status', 'kind', 'range', 'title', 'subtitle']);
+      if (
+        !hasOnlyAllowedKeys(value, allowed) ||
+        (Object.hasOwn(value, 'subtitle') &&
+          !isBoundedString(value.subtitle, MAX_HOVER_SUBTITLE_LENGTH))
+      ) {
+        return false;
+      }
+      break;
+    }
+    case 'ambiguous': {
+      const allowed = new Set([
+        'status',
+        'kind',
+        'range',
+        'title',
+        'candidates',
+        'totalCandidates',
+      ]);
+      if (
+        !hasOnlyAllowedKeys(value, allowed) ||
+        !Array.isArray(value.candidates) ||
+        value.candidates.length > MAX_HOVER_CANDIDATES ||
+        !value.candidates.every(candidate =>
+          isBoundedString(candidate, MAX_HOVER_CANDIDATE_LENGTH)
+        ) ||
+        !isNonNegativeInteger(value.totalCandidates) ||
+        value.totalCandidates < value.candidates.length
+      ) {
+        return false;
+      }
+      break;
+    }
+    case 'missing': {
+      const allowed = new Set(['status', 'kind', 'range', 'title', 'reason']);
+      if (
+        !hasOnlyAllowedKeys(value, allowed) ||
+        (value.reason !== 'note' && value.reason !== 'fragment')
+      ) {
+        return false;
+      }
+      break;
+    }
+    default:
+      return false;
+  }
+
+  return (
+    new TextEncoder().encode(JSON.stringify(value)).byteLength <=
+    MAX_HOVER_PAYLOAD_BYTES
   );
 }
 function isLinkOpenStatus(value: unknown): boolean {
@@ -404,6 +554,7 @@ export function isWebviewToHostMessage(
       );
     case 'link.open':
     case 'completion.provide':
+    case 'hover.provide':
       return (
         isRecord(params) &&
         Reflect.ownKeys(params).length === 2 &&
@@ -474,7 +625,8 @@ export function isHostToWebviewMessage(
     method !== 'embed.open' &&
     method !== 'embed.unsubscribe' &&
     method !== 'link.open' &&
-    method !== 'completion.provide'
+    method !== 'completion.provide' &&
+    method !== 'hover.provide'
   ) {
     return false;
   }
@@ -546,6 +698,9 @@ export function isHostToWebviewMessage(
   }
   if (method === 'completion.provide') {
     return isCompletionResult(result);
+  }
+  if (method === 'hover.provide') {
+    return isHoverResult(result);
   }
   return isSnapshot(result);
 }

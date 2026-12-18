@@ -2,6 +2,7 @@ import type { URI } from '@foam/core';
 import { PROTOCOL_VERSION, RPC_CHANNEL } from '../shared/protocol';
 import type {
   CompletionProvideResult,
+  HoverProvideResult,
   LinkOpenStatus,
   MediaResult,
   NoteEmbedRpcResult,
@@ -49,7 +50,8 @@ export function createRpcRouter(
   openLink?: (position: TextPosition) => Promise<LinkOpenStatus>,
   provideCompletion?: (
     position: TextPosition
-  ) => Promise<CompletionProvideResult>
+  ) => Promise<CompletionProvideResult>,
+  provideHover?: (position: TextPosition) => Promise<HoverProvideResult>
 ) {
   let disposed = false;
   let ready = false;
@@ -117,7 +119,8 @@ export function createRpcRouter(
               method === 'embed.open' ||
               method === 'embed.unsubscribe' ||
               method === 'link.open' ||
-              method === 'completion.provide') &&
+              method === 'completion.provide' ||
+              method === 'hover.provide') &&
             !ready
           ) {
             return failure({
@@ -345,6 +348,68 @@ export function createRpcRouter(
                 result: disposed ? { status: 'stale' } : result,
               };
             }
+            case 'hover.provide': {
+              let currentRevision;
+              try {
+                currentRevision = document.getSnapshot().revision;
+              } catch {
+                return {
+                  ...response,
+                  method,
+                  ok: true,
+                  result: { status: 'stale' },
+                };
+              }
+              if (!sameRevision(request.params.revision, currentRevision)) {
+                return {
+                  ...response,
+                  method,
+                  ok: true,
+                  result: { status: 'stale' },
+                };
+              }
+              if (!provideHover) {
+                return {
+                  ...response,
+                  method,
+                  ok: true,
+                  result: { status: 'error' },
+                };
+              }
+              const result = await provideHover(request.params.position);
+              if (disposed) {
+                return {
+                  ...response,
+                  method,
+                  ok: true,
+                  result: { status: 'stale' },
+                };
+              }
+              try {
+                const afterRevision = document.getSnapshot().revision;
+                if (!sameRevision(request.params.revision, afterRevision)) {
+                  return {
+                    ...response,
+                    method,
+                    ok: true,
+                    result: { status: 'stale' },
+                  };
+                }
+              } catch {
+                return {
+                  ...response,
+                  method,
+                  ok: true,
+                  result: { status: 'stale' },
+                };
+              }
+              return {
+                ...response,
+                method,
+                ok: true,
+                result,
+              };
+            }
           }
         } catch (error) {
           if (
@@ -387,6 +452,14 @@ export function createRpcRouter(
             return {
               ...response,
               method: 'completion.provide',
+              ok: true,
+              result: { status: 'error' },
+            };
+          }
+          if (request.method === 'hover.provide') {
+            return {
+              ...response,
+              method: 'hover.provide',
               ok: true,
               result: { status: 'error' },
             };

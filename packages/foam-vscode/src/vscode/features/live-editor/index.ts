@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { fromVsCodeUri, toVsCodeUri } from '../../utils/vsc-utils';
 import { Config } from '@foam/core';
-import type { Foam } from '@foam/core';
+import type { Foam, URI } from '@foam/core';
 import {
   LivePreviewEditorProvider,
   openMediaViewerPanel,
@@ -10,13 +10,17 @@ import {
 import { createRevealCoordinator } from './host/editor-reveal';
 import { createLinkNavigator } from './host/link-navigator';
 import { createCompletionProvider } from './host/completion-provider';
+import { createHoverProvider } from './host/hover-provider';
 import { MediaResolveError } from './host/media-errors';
 import {
   createAmbiguousLinkPicker,
   type AmbiguousLinkPickItem,
 } from './host/ambiguous-link-picker';
 import { createNoteEmbedResolver } from './host/note-embed-resolver';
-import { readBoundedMarkdown } from './host/bounded-markdown-reader';
+import {
+  isCanonicalPathWithinRoots,
+  readBoundedMarkdown,
+} from './host/bounded-markdown-reader';
 
 const MEDIA_VIEWER_EXTENSIONS = new Set(['.mp4', '.mp3', '.wav', '.ogg']);
 
@@ -41,6 +45,7 @@ export default async function liveEditor(
         openLink: ReturnType<typeof createLinkNavigator>;
         ambiguousPicker: ReturnType<typeof createAmbiguousLinkPicker>;
         provideCompletion: ReturnType<typeof createCompletionProvider>;
+        provideHover: ReturnType<typeof createHoverProvider>;
       }>
     | undefined;
   let activeAmbiguousPicker:
@@ -70,6 +75,34 @@ export default async function liveEditor(
         },
       });
       activeAmbiguousPicker = ambiguousPicker;
+      const getOpenDocument = (uri: URI) => {
+        const document = vscode.workspace.textDocuments.find(open =>
+          fromVsCodeUri(open.uri).isEqual(uri)
+        );
+        return document
+          ? {
+              uri,
+              getText: () => document.getText(),
+              isWithinLimit: (maxBytes: number) => {
+                let length = 0;
+                for (let line = 0; line < document.lineCount; line++) {
+                  length +=
+                    document.lineAt(line).range.end.character + (line ? 1 : 0);
+                  if (length > maxBytes) return false;
+                }
+                return true;
+              },
+            }
+          : undefined;
+      };
+      const exists = async (uri: URI) => {
+        try {
+          await vscode.workspace.fs.stat(toVsCodeUri(uri));
+          return true;
+        } catch {
+          return false;
+        }
+      };
       return {
         foam,
         ambiguousPicker,
@@ -78,12 +111,7 @@ export default async function liveEditor(
           graph: foam.graph,
           tags: foam.tags,
           parser: foam.services.parser,
-          getOpenDocumentText: uri => {
-            const open = vscode.workspace.textDocuments.find(document =>
-              fromVsCodeUri(document.uri).isEqual(uri)
-            );
-            return open?.getText();
-          },
+          getOpenDocumentText: uri => getOpenDocument(uri)?.getText(),
           getOptions: () => ({
             labelStyle: Config.getCompletionLabel(),
             useAlias: Config.getCompletionUseAlias(),
@@ -91,23 +119,22 @@ export default async function liveEditor(
             directoryMode: Config.getLinksDirectoryMode(),
           }),
         }),
+        provideHover: createHoverProvider({
+          workspace: foam.workspace,
+          parser: foam.services.parser,
+          isHoverEnabled: () => Config.getLinksHoverEnable(),
+          readMarkdown: (uri, maxBytes) =>
+            readBoundedMarkdown(uri, foam.workspace.roots, maxBytes),
+          getOpenDocument,
+          isCanonicalPathPermitted: uri =>
+            isCanonicalPathWithinRoots(uri, foam.workspace.roots),
+          exists,
+        }),
         openLink: createLinkNavigator({
           workspace: foam.workspace,
           parser: foam.services.parser,
-          getOpenDocumentText: uri => {
-            const open = vscode.workspace.textDocuments.find(document =>
-              fromVsCodeUri(document.uri).isEqual(uri)
-            );
-            return open?.getText();
-          },
-          exists: async uri => {
-            try {
-              await vscode.workspace.fs.stat(toVsCodeUri(uri));
-              return true;
-            } catch {
-              return false;
-            }
-          },
+          getOpenDocumentText: uri => getOpenDocument(uri)?.getText(),
+          exists,
           openUri: async (uri, range) => {
             const plain = uri.asPlain();
             if (plain.isMarkdown()) {
@@ -156,27 +183,7 @@ export default async function liveEditor(
           workspace: foam.workspace,
           readMarkdown: (uri, maxBytes) =>
             readBoundedMarkdown(uri, foam.workspace.roots, maxBytes),
-          getOpenDocument: uri => {
-            const document = vscode.workspace.textDocuments.find(open =>
-              fromVsCodeUri(open.uri).isEqual(uri)
-            );
-            return document
-              ? {
-                  uri,
-                  getText: () => document.getText(),
-                  isWithinLimit: (maxBytes: number) => {
-                    let length = 0;
-                    for (let line = 0; line < document.lineCount; line++) {
-                      length +=
-                        document.lineAt(line).range.end.character +
-                        (line ? 1 : 0);
-                      if (length > maxBytes) return false;
-                    }
-                    return true;
-                  },
-                }
-              : undefined;
-          },
+          getOpenDocument,
         }),
       };
     }));
@@ -262,6 +269,14 @@ export default async function liveEditor(
     async (document, position) => {
       const { provideCompletion } = await getResolverState();
       return provideCompletion(
+        fromVsCodeUri(document.uri),
+        document.getText(),
+        position
+      );
+    },
+    async (document, position) => {
+      const { provideHover } = await getResolverState();
+      return provideHover(
         fromVsCodeUri(document.uri),
         document.getText(),
         position

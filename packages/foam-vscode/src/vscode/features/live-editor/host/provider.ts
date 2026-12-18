@@ -2,6 +2,7 @@ import * as vscode from 'vscode';
 import { PROTOCOL_VERSION, RPC_CHANNEL } from '../shared/protocol';
 import type {
   CompletionProvideResult,
+  HoverProvideResult,
   LinkOpenStatus,
   MediaResult,
   TextPosition,
@@ -36,6 +37,11 @@ type ProvideCompletion = (
   document: vscode.TextDocument,
   position: TextPosition
 ) => Promise<CompletionProvideResult>;
+
+type ProvideHover = (
+  document: vscode.TextDocument,
+  position: TextPosition
+) => Promise<HoverProvideResult>;
 
 function trackDocument(document: vscode.TextDocument) {
   const sync = createDocumentSync(
@@ -116,7 +122,8 @@ export class LivePreviewEditorProvider
     ) => vscode.Disposable,
     private readonly openLink?: OpenLink,
     private readonly revealCoordinator?: RevealCoordinator,
-    private readonly provideCompletion?: ProvideCompletion
+    private readonly provideCompletion?: ProvideCompletion,
+    private readonly provideHover?: ProvideHover
   ) {}
 
   resolveCustomTextEditor(
@@ -234,6 +241,9 @@ export class LivePreviewEditorProvider
         : undefined,
       this.provideCompletion
         ? position => this.provideCompletion!(document, position)
+        : undefined,
+      this.provideHover
+        ? position => this.provideHover!(document, position)
         : undefined
     );
     const documentUri = fromVsCodeUri(document.uri);

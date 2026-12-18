@@ -7,7 +7,7 @@ import { isDragSelecting } from './drag-selection';
 
 const MAX_CLICK_DRAG_DISTANCE = 4;
 
-const IGNORED_TARGET_SELECTOR =
+export const IGNORED_TARGET_SELECTOR =
   '.foam-note-embed, .foam-math-block, .foam-mermaid, .foam-image, .foam-media, .foam-media-link, .cm-tooltip-autocomplete, button, input, select, textarea';
 
 const EXCLUDED_ANCESTORS = new Set([
@@ -55,7 +55,7 @@ function findSourceModeWikilink(
   return undefined;
 }
 
-function findNavigableLinkNode(
+export function findNavigableLinkNode(
   state: EditorState,
   pos: number
 ): { from: number; to: number } | undefined {
@@ -92,7 +92,10 @@ function findNavigableLinkNode(
   return findSourceModeWikilink(state, pos);
 }
 
-function offsetToPosition(state: EditorState, offset: number): TextPosition {
+export function offsetToPosition(
+  state: EditorState,
+  offset: number
+): TextPosition {
   const clamped = Math.max(0, Math.min(offset, state.doc.length));
   const line = state.doc.lineAt(clamped);
   return {
@@ -131,7 +134,7 @@ function hasHoverModifier(
     : event.ctrlKey && !event.metaKey;
 }
 
-function isPointInElementRects(
+export function isPointInElementRects(
   element: Element,
   x: number,
   y: number

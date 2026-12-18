@@ -14,6 +14,13 @@ export const MAX_EMBED_SUBSCRIPTIONS = 512;
 export const MAX_COMPLETION_ITEMS = 500;
 export const MAX_COMPLETION_TEXT_LENGTH = 1024;
 export const MAX_COMPLETION_PAYLOAD_BYTES = 256 * 1024;
+export const MAX_HOVER_CONTENT_BYTES = 16 * 1024;
+export const MAX_HOVER_LINES = 20;
+export const MAX_HOVER_TITLE_LENGTH = 512;
+export const MAX_HOVER_SUBTITLE_LENGTH = 512;
+export const MAX_HOVER_CANDIDATES = 5;
+export const MAX_HOVER_CANDIDATE_LENGTH = 512;
+export const MAX_HOVER_PAYLOAD_BYTES = 24 * 1024;
 
 export type NoteEmbedStatus =
   | 'ok'
@@ -59,6 +66,49 @@ export type CompletionProvideResult =
       to: TextPosition;
       items: CompletionItemWire[];
       truncated: boolean;
+    }
+  | { status: 'none' | 'stale' | 'error' };
+
+export type HoverKind =
+  | 'note'
+  | 'section'
+  | 'block'
+  | 'media'
+  | 'ambiguous'
+  | 'missing';
+
+export type HoverProvideResult =
+  | {
+      status: 'ok';
+      kind: 'note' | 'section' | 'block';
+      range: TextRange;
+      title: string;
+      subtitle?: string;
+      content: string;
+      truncated: boolean;
+      extraLines?: number;
+    }
+  | {
+      status: 'ok';
+      kind: 'media';
+      range: TextRange;
+      title: string;
+      subtitle?: string;
+    }
+  | {
+      status: 'ok';
+      kind: 'ambiguous';
+      range: TextRange;
+      title: string;
+      candidates: string[];
+      totalCandidates: number;
+    }
+  | {
+      status: 'ok';
+      kind: 'missing';
+      range: TextRange;
+      title: string;
+      reason: 'note' | 'fragment';
     }
   | { status: 'none' | 'stale' | 'error' };
 
@@ -190,6 +240,10 @@ interface RpcMethodMap {
   'completion.provide': {
     params: { revision: DocumentRevision; position: TextPosition };
     result: CompletionProvideResult;
+  };
+  'hover.provide': {
+    params: { revision: DocumentRevision; position: TextPosition };
+    result: HoverProvideResult;
   };
 }
 

@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { expect, it, vi } from 'vitest';
 import type { ExtensionContext, TextDocument } from 'vscode';
 import {
@@ -32,6 +35,9 @@ const captured = vi.hoisted(() => ({
       ) => Promise<string>)
     | undefined,
   provideCompletion: undefined as
+    | ((document: TextDocument, position: TextPosition) => Promise<unknown>)
+    | undefined,
+  provideHover: undefined as
     | ((document: TextDocument, position: TextPosition) => Promise<unknown>)
     | undefined,
   onDidChangeListeners: [] as Array<(event: unknown) => void>,
@@ -79,10 +85,12 @@ vi.mock('../provider', () => ({
       _watch: unknown,
       openLink?: typeof captured.openLink,
       _reveal?: unknown,
-      provideCompletion?: typeof captured.provideCompletion
+      provideCompletion?: typeof captured.provideCompletion,
+      provideHover?: typeof captured.provideHover
     ) {
       captured.openLink = openLink;
       captured.provideCompletion = provideCompletion;
+      captured.provideHover = provideHover;
     }
   },
 }));
@@ -447,4 +455,66 @@ it('routes images to vscode.open, supported audio/video to foam.mediaViewer, saf
       'foam.livePreviewEditor',
     ],
   ]);
+});
+
+it('wires provideHover into LivePreviewEditorProvider and resolves open documents', async () => {
+  captured.provideHover = undefined;
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'foam-hover-wire-'));
+  try {
+    await writeFile(path.join(tmpDir, 'source.md'), 'See [[target]].');
+    await writeFile(
+      path.join(tmpDir, 'target.md'),
+      '# Target Note\n\nBody text.'
+    );
+    const root = URI.file(tmpDir);
+    const parser = createMarkdownParser();
+    const dataStore: IDataStore = {
+      list: async () => [
+        root.joinPath('source.md'),
+        root.joinPath('target.md'),
+      ],
+      read: async uri =>
+        uri.path.endsWith('target.md') ? '# Target Note\n\nBody text.' : null,
+      write: async () => {},
+      delete: async () => {},
+      move: async () => {},
+      exists: async () => true,
+    };
+    const workspace = new FoamWorkspace([root], '.md');
+    workspace.registerProvider(new MarkdownResourceProvider(dataStore, parser));
+    workspace.set(parser.parse(root.joinPath('source.md'), 'See [[target]].'));
+    workspace.set(
+      parser.parse(root.joinPath('target.md'), '# Target Note\n\nBody text.')
+    );
+    const graph = FoamGraph.fromWorkspace(workspace);
+    const tags = FoamTags.fromWorkspace(workspace);
+    const context = { subscriptions: [], extensionUri: undefined };
+
+    await liveEditor(
+      context as unknown as ExtensionContext,
+      Promise.resolve({
+        workspace,
+        graph,
+        tags,
+        services: { parser },
+      } as unknown as Foam)
+    );
+
+    expect(typeof captured.provideHover).toBe('function');
+    const doc = {
+      uri: root.joinPath('source.md'),
+      version: 1,
+      isClosed: false,
+      getText: () => 'See [[target]].',
+    } as unknown as TextDocument;
+
+    const result = await captured.provideHover!(doc, { line: 0, character: 6 });
+    expect(result).toMatchObject({
+      status: 'ok',
+      kind: 'note',
+      title: 'Target Note',
+    });
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
 });

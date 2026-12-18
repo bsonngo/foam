@@ -275,6 +275,39 @@ if (!sessionId) {
       } catch {
         return null;
       }
+    },
+    async (position, doc, signal) => {
+      if (disposed || signal.aborted) {
+        return null;
+      }
+      const revision = await sync.waitForSyncedRevision(signal);
+      if (
+        !revision ||
+        signal.aborted ||
+        disposed ||
+        !editor.view.state.doc.eq(doc)
+      ) {
+        return null;
+      }
+      try {
+        const result = await rpc.request('hover.provide', {
+          revision,
+          position,
+        });
+        const now = sync.currentRevision;
+        if (
+          signal.aborted ||
+          disposed ||
+          !now ||
+          !sameRevision(now, revision) ||
+          !editor.view.state.doc.eq(doc)
+        ) {
+          return null;
+        }
+        return result;
+      } catch {
+        return null;
+      }
     }
   );
   container.prepend(createEditorMenu(editor, controls.signal));

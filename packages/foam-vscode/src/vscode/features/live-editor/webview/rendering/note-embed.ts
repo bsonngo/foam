@@ -3,7 +3,6 @@ import { syntaxTree } from '@codemirror/language';
 import { StateField } from '@codemirror/state';
 import type { EditorState } from '@codemirror/state';
 import { Decoration, EditorView, WidgetType } from '@codemirror/view';
-import MarkdownIt from 'markdown-it';
 import { MAX_EMBED_DESTINATION_LENGTH } from '../../shared/protocol';
 import type {
   NoteEmbedRpcResult,
@@ -11,6 +10,7 @@ import type {
 } from '../../shared/protocol';
 import { isDragSelecting } from './drag-selection';
 import { mediaKind } from './media';
+import { renderSafeMarkdown } from './safe-markdown';
 
 export type NoteEmbedLoader = (
   destination: string,
@@ -97,102 +97,6 @@ export function scanNoteEmbeds(state: EditorState) {
   return embeds;
 }
 
-const markdownParser = new MarkdownIt({ html: false, linkify: false });
-markdownParser.core.ruler.before(
-  'inline',
-  'note_embed_markers',
-  ({ tokens }) => {
-    for (const [index, token] of tokens.entries()) {
-      if (token.type !== 'inline') continue;
-      token.content = token.content.replace(
-        /(?:^|[ \t]+)\^[a-z\d-]+[ \t]*$/gim,
-        ''
-      );
-      const task = /^[ \t]*\[([ xX])\][ \t]+/.exec(token.content);
-      if (
-        task &&
-        tokens[index - 1]?.type === 'paragraph_open' &&
-        tokens[index - 2]?.type === 'list_item_open'
-      ) {
-        token.meta = { checked: task[1] !== ' ' };
-        token.content = token.content.slice(task[0].length);
-      }
-    }
-  }
-);
-const markdownTags = new Set([
-  'p',
-  'h1',
-  'h2',
-  'h3',
-  'h4',
-  'h5',
-  'h6',
-  'blockquote',
-  'ul',
-  'ol',
-  'li',
-  'em',
-  'strong',
-  's',
-  'table',
-  'thead',
-  'tbody',
-  'tr',
-  'th',
-  'td',
-]);
-
-function renderMarkdown(parent: HTMLElement, source: string): void {
-  const doc = parent.ownerDocument;
-  function appendTokens(
-    root: HTMLElement,
-    tokens: ReturnType<typeof markdownParser.parse>
-  ) {
-    const stack = [root];
-    for (const token of tokens) {
-      const container = stack[stack.length - 1];
-      if (token.children) {
-        if (
-          token.type === 'inline' &&
-          typeof token.meta?.checked === 'boolean'
-        ) {
-          container.parentElement?.classList.add('foam-note-embed-task');
-          const checkbox = doc.createElement('input');
-          checkbox.type = 'checkbox';
-          checkbox.disabled = true;
-          checkbox.checked = token.meta.checked;
-          container.append(checkbox, ' ');
-        }
-        appendTokens(container, token.children);
-      } else if (markdownTags.has(token.tag) && token.nesting === 1) {
-        const node = doc.createElement(token.tag);
-        container.append(node);
-        stack.push(node);
-      } else if (markdownTags.has(token.tag) && token.nesting === -1) {
-        stack.pop();
-      } else if (token.type === 'text' || token.type === 'image') {
-        container.append(token.content);
-      } else if (token.type === 'softbreak' || token.type === 'hardbreak') {
-        container.append(doc.createElement('br'));
-      } else if (token.type === 'hr') {
-        container.append(doc.createElement('hr'));
-      } else if (['code_inline', 'code_block', 'fence'].includes(token.type)) {
-        const code = doc.createElement('code');
-        code.textContent = token.content;
-        if (token.type === 'code_inline') {
-          container.append(code);
-        } else {
-          const pre = doc.createElement('pre');
-          pre.append(code);
-          container.append(pre);
-        }
-      }
-    }
-  }
-  appendTokens(parent, markdownParser.parse(source, {}));
-}
-
 const statusMessage: Record<NoteEmbedStatus, string> = {
   ok: '',
   truncated: 'Preview truncated.',
@@ -272,7 +176,7 @@ class NoteEmbedWidget extends WidgetType {
         content.replaceChildren();
         if (result.status === 'ok' || result.status === 'truncated') {
           title.textContent = result.displayTitle || title.textContent;
-          renderMarkdown(content, result.content);
+          renderSafeMarkdown(content, result.content);
           header.hidden = !showTitle && !this.open;
         }
         status.textContent = statusMessage[result.status];

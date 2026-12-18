@@ -17,6 +17,7 @@ import {
 } from '@codemirror/state';
 import type { ChangeSet, Range as CmRange, Text } from '@codemirror/state';
 import {
+  closeHoverTooltips,
   Decoration,
   EditorView,
   highlightActiveLine,
@@ -31,6 +32,8 @@ import type { TextPosition, TextRange } from '../shared/protocol';
 import { createEditorHistory, isLocalChange } from './document-sync';
 import { foamCompletion } from './completion';
 import type { CompletionRequester } from './completion';
+import { foamHover } from './hover';
+import type { HoverRequester } from './hover';
 import { createLivePreview, livePreview } from './rendering';
 import {
   dragSelectionExtension,
@@ -397,7 +400,8 @@ export function createEditor(
   openEmbed?: (destination: string) => Promise<void>,
   subscribeEmbed?: NoteEmbedSubscription,
   openLink?: (position: TextPosition) => void,
-  requestCompletion?: CompletionRequester
+  requestCompletion?: CompletionRequester,
+  requestHover?: HoverRequester
 ) {
   const editing = new Compartment();
   const preview = new Compartment();
@@ -429,6 +433,7 @@ export function createEditor(
       revealHighlightField,
       ...(openLink ? [linkNavigationExtension(openLink)] : []),
       ...(requestCompletion ? [foamCompletion(requestCompletion)] : []),
+      ...(requestHover ? [foamHover(requestHover)] : []),
       editorTheme,
       syntaxHighlighting(highlightStyle),
       EditorView.updateListener.of(update => {
@@ -449,6 +454,7 @@ export function createEditor(
         effects: [
           preview.reconfigure(enabled ? liveMode : sourceMode),
           numbers.reconfigure(showLineNumbers ? lineNumbers() : []),
+          closeHoverTooltips,
           view.scrollSnapshot(),
         ],
       });

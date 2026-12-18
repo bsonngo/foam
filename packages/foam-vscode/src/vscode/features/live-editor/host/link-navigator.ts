@@ -54,11 +54,11 @@ function isWithinRoot(uri: URI, root: URI): boolean {
   );
 }
 
-function isPermittedUri(uri: URI, workspace: FoamWorkspace): boolean {
+export function isPermittedUri(uri: URI, workspace: FoamWorkspace): boolean {
   return workspace.roots.some(root => isWithinRoot(uri, root));
 }
 
-function isSupportedTarget(resource: Resource): boolean {
+export function isSupportedTarget(resource: Resource): boolean {
   return (
     resource.uri.isMarkdown() ||
     resource.type === 'image' ||
@@ -66,7 +66,7 @@ function isSupportedTarget(resource: Resource): boolean {
   );
 }
 
-function isValidPosition(text: string, position: TextPosition): boolean {
+export function isValidPosition(text: string, position: TextPosition): boolean {
   if (
     !Number.isSafeInteger(position.line) ||
     !Number.isSafeInteger(position.character) ||
@@ -80,11 +80,11 @@ function isValidPosition(text: string, position: TextPosition): boolean {
   return line !== undefined && position.character <= line.length;
 }
 
-function hasDisallowedScheme(target: string): boolean {
+export function hasDisallowedScheme(target: string): boolean {
   return /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(target) || target.startsWith('//');
 }
 
-function escapesWorkspace(
+export function escapesWorkspace(
   target: string,
   sourceUri: URI,
   workspace: FoamWorkspace
@@ -157,10 +157,10 @@ function isInsideInlineCode(line: string, column: number): boolean {
  * equals the source note's own path (e.g. `[Label](#heading)`). This small
  * Host adapter locates such self-note fragment links without modifying Core.
  */
-function findSelfMarkdownFragmentLink(
+export function findSelfMarkdownFragmentLink(
   text: string,
   position: TextPosition
-): { section: string; blockId: string } | undefined {
+): { section: string; blockId: string; range: TextRange } | undefined {
   const lines = text.split(/\r\n|\r|\n/);
   const line = lines[position.line];
   if (
@@ -189,24 +189,28 @@ function findSelfMarkdownFragmentLink(
     return {
       section: blockMatch ? '' : rawFragment,
       blockId: blockMatch?.[1] ?? '',
+      range: {
+        start: { line: position.line, character: start },
+        end: { line: position.line, character: end },
+      },
     };
   }
   return undefined;
 }
 
-function toTextRange(range: Range): TextRange {
+export function toTextRange(range: Range): TextRange {
   return {
     start: { line: range.start.line, character: range.start.character },
     end: { line: range.end.line, character: range.end.character },
   };
 }
 
-type FragmentResolution =
+export type FragmentResolution =
   | { status: 'found'; range: TextRange }
   | { status: 'missing' }
   | { status: 'ambiguous' };
 
-function resolveSectionRange(
+export function resolveSectionRange(
   resource: Resource,
   rawSection: string,
   allowPercentDecode: boolean
@@ -256,7 +260,7 @@ function resolveSectionRange(
   return { status: 'missing' };
 }
 
-function resolveBlockRange(
+export function resolveBlockRange(
   resource: Resource,
   blockId: string
 ): FragmentResolution {
@@ -279,7 +283,9 @@ function uriKey(uri: URI): string {
   return `${plain.scheme}://${plain.authority}${path}`;
 }
 
-function deduplicateResources(resources: readonly Resource[]): Resource[] {
+export function deduplicateResources(
+  resources: readonly Resource[]
+): Resource[] {
   const seen = new Set<string>();
   const unique: Resource[] = [];
   for (const resource of resources) {
