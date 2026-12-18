@@ -5,6 +5,9 @@ test('blocks Mermaid directive and frontmatter security overrides in the real we
   const vscode = await openVSCode({
     files: {
       'mermaid-security.md': [
+        'Before diagram',
+        '',
+        '```mermaid',
         '---',
         'config:',
         '  htmlLabels: true',
@@ -15,6 +18,7 @@ test('blocks Mermaid directive and frontmatter security overrides in the real we
         '%%{init: {"htmlLabels": true, "flowchart": {"htmlLabels": true}, "themeCSS": "body { color: red; }"}}%%',
         'flowchart TD',
         '  A[Alpha] --> B[Beta]',
+        '```',
       ].join('\n'),
     },
   });

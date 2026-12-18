@@ -19,6 +19,21 @@ Foam is also meant to be extensible, so you can integrate with its internals to 
 
 ## Features
 
+### Live Preview
+
+Edit Markdown notes in an Obsidian-style live preview editor backed by VS Code's document model:
+
+- **Open & switch modes:** Run **Foam: Open in Live Preview** or **Foam: Open in Text Editor** (also available as editor title buttons). Inside Live Preview, use the `⋯` menu to toggle between **Live Preview** and **Source Mode** or show line numbers.
+- **Live rendering:** Inline Markdown formatting, wikilinks with autocomplete and hover previews, KaTeX math, Mermaid diagrams (strictly sanitized), callouts, GFM tables, read-only note embeds, and local image/audio/video attachments (including paste and drag-and-drop).
+- **Attachment folder:** Configure where pasted or dropped media files are saved with `foam.livePreview.attachmentFolder` (default: `"attachments"`).
+- **Optional default editor:** To open Markdown files in Live Preview by default, add the following to your VS Code settings:
+
+  ```json
+  "workbench.editorAssociations": {
+    "*.md": "foam.livePreviewEditor"
+  }
+  ```
+
 ### Graph Visualization
 
 See how your notes are connected via a [graph](https://docs.foam.md/features/graph-view/) with the `Foam: Show Graph` command.

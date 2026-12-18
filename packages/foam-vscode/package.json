@@ -1054,6 +1054,8 @@
     "build:web": "node esbuild.js --platform=web",
     "build:webview": "yarn workspace @foam/graph-view build:vscode",
     "build": "yarn build:node && yarn build:web && yarn build:live-editor",
+    "build:prod": "node esbuild.js --platform=node --production && node esbuild.js --platform=web --production && node esbuild.live-editor.cjs --production",
+    "vscode:prepublish": "yarn build:prod",
     "build:live-editor": "node esbuild.live-editor.cjs",
     "build:live-editor:prod": "node esbuild.live-editor.cjs --production",
     "compile": "tsc -p ./",
