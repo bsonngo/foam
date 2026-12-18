@@ -5,6 +5,7 @@ import {
   createMarkdownParser,
   defaultAttachmentExtensions,
   FoamGraph,
+  FoamTags,
   FoamWorkspace,
   MarkdownResourceProvider,
   URI,
@@ -189,8 +190,14 @@ it('wires provideCompletion (6th LivePreviewEditorProvider arg) through to Host 
   const parser = createMarkdownParser();
   const ws = new FoamWorkspace([root], '.md');
   ws.set(parser.parse(root.joinPath('p05-s2a-src.md'), '# Src\n'));
-  ws.set(parser.parse(root.joinPath('p05-s2a-target.md'), '# Target Note\n'));
+  ws.set(
+    parser.parse(
+      root.joinPath('p05-s2a-target.md'),
+      '---\ntags: p05-s2b-tag\n---\n# Target Note\n\n## Initial Heading\n\nBody ^init-blk\n'
+    )
+  );
   const graph = FoamGraph.fromWorkspace(ws);
+  const tags = FoamTags.fromWorkspace(ws);
 
   try {
     const context = { subscriptions: [], extensionUri: undefined };
@@ -199,6 +206,7 @@ it('wires provideCompletion (6th LivePreviewEditorProvider arg) through to Host 
       Promise.resolve({
         workspace: ws,
         graph,
+        tags,
         services: { parser },
       } as unknown as Foam)
     );
@@ -217,7 +225,47 @@ it('wires provideCompletion (6th LivePreviewEditorProvider arg) through to Host 
     expect(result.items?.some(i => i.insertText === 'p05-s2a-target')).toBe(
       true
     );
+
+    // P05-S2b: same-note heading and tag wiring through index.ts
+    const headingDoc = {
+      uri: root.joinPath('p05-s2a-src.md'),
+      getText: () => '# Live Src Heading\n\n[[#Live',
+    } as unknown as TextDocument;
+    const headingRes = (await captured.provideCompletion!(headingDoc, {
+      line: 2,
+      character: 7,
+    })) as {
+      status: string;
+      items?: Array<{ insertText: string; kind: string }>;
+    };
+    expect(headingRes.status).toBe('ok');
+    expect(headingRes.items).toEqual([
+      expect.objectContaining({
+        insertText: 'Live Src Heading',
+        kind: 'section',
+      }),
+    ]);
+
+    const tagDoc = {
+      uri: root.joinPath('p05-s2a-src.md'),
+      getText: () => '#p05-s2b',
+    } as unknown as TextDocument;
+    const tagRes = (await captured.provideCompletion!(tagDoc, {
+      line: 0,
+      character: 8,
+    })) as {
+      status: string;
+      items?: Array<{ insertText: string; kind: string }>;
+    };
+    expect(tagRes.status).toBe('ok');
+    expect(tagRes.items).toEqual([
+      expect.objectContaining({
+        insertText: 'p05-s2b-tag',
+        kind: 'tag',
+      }),
+    ]);
   } finally {
+    tags.dispose();
     graph.dispose();
     ws.dispose();
   }

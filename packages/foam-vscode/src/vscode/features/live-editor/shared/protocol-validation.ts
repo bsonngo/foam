@@ -78,7 +78,10 @@ function isCompletionItem(value: unknown): value is CompletionItemWire {
     (value.kind !== 'note' &&
       value.kind !== 'attachment' &&
       value.kind !== 'alias' &&
-      value.kind !== 'placeholder')
+      value.kind !== 'placeholder' &&
+      value.kind !== 'section' &&
+      value.kind !== 'block' &&
+      value.kind !== 'tag')
   ) {
     return false;
   }

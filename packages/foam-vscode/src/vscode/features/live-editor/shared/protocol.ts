@@ -39,7 +39,10 @@ export type CompletionItemKindWire =
   | 'note'
   | 'attachment'
   | 'alias'
-  | 'placeholder';
+  | 'placeholder'
+  | 'section'
+  | 'block'
+  | 'tag';
 
 export interface CompletionItemWire {
   label: string;

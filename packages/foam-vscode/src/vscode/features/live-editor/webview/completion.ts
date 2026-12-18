@@ -39,12 +39,18 @@ function toCompletionType(kind: CompletionItemWire['kind']): string {
       return 'variable';
     case 'placeholder':
       return 'interface';
+    case 'section':
+    case 'block':
+      return 'property';
+    case 'tag':
+      return 'keyword';
     default:
       return 'text';
   }
 }
 
 function toCompletionOption(item: CompletionItemWire): Completion {
+  const isTag = item.kind === 'tag';
   return {
     label: item.filterText ?? item.label,
     displayLabel: item.label,
@@ -56,11 +62,23 @@ function toCompletionOption(item: CompletionItemWire): Completion {
       from: number,
       to: number
     ) => {
-      const hasClosingBrackets = view.state.sliceDoc(to, to + 2) === ']]';
-      const insert = hasClosingBrackets
-        ? item.insertText
-        : `${item.insertText}]]`;
-      const anchor = from + item.insertText.length + 2;
+      const suffix = view.state.sliceDoc(to, view.state.doc.lineAt(to).to);
+      const isFragment = item.kind === 'section' || item.kind === 'block';
+      const preservedTail = isTag
+        ? undefined
+        : (isFragment
+            ? /^(?:\\?\|)(?:(?!\[\[|\]\]).)*\]\]/
+            : /^(?:\\?\||#)(?:(?!\[\[|\]\]).)*\]\]/
+          ).exec(suffix)?.[0];
+      const closingLength = isTag
+        ? 0
+        : preservedTail?.length ?? (suffix.startsWith(']]') ? 2 : 0);
+      const insertText =
+        preservedTail && !isFragment
+          ? item.insertText.split('|', 1)[0]
+          : item.insertText;
+      const insert = isTag || closingLength ? insertText : `${insertText}]]`;
+      const anchor = from + insert.length + closingLength;
       view.dispatch({
         changes: { from, to, insert },
         selection: { anchor },
@@ -71,12 +89,89 @@ function toCompletionOption(item: CompletionItemWire): Completion {
   };
 }
 
+function yamlTagContext(context: CompletionContext): boolean | undefined {
+  const doc = context.state.doc;
+  const curLine = doc.lineAt(context.pos);
+  // Match the Host's frontmatter boundary and top-level key rules. The Host
+  // still validates the actual completion context and computes its range.
+  let open = 1;
+  while (
+    open <= curLine.number &&
+    !/[^ \t]/.test(
+      open === 1
+        ? doc.line(open).text.replace(/^\uFEFF/, '')
+        : doc.line(open).text
+    )
+  ) {
+    open++;
+  }
+  if (
+    open >= curLine.number ||
+    (open === 1
+      ? doc.line(open).text.replace(/^\uFEFF/, '')
+      : doc.line(open).text) !== '---'
+  ) {
+    return undefined;
+  }
+  const current = curLine.text.slice(0, context.pos - curLine.from);
+  let key: string | undefined;
+  for (let n = open + 1; n <= curLine.number; n++) {
+    const line = n === curLine.number ? current : doc.line(n).text;
+    if (line.startsWith('---')) {
+      return undefined;
+    }
+    const keyMatch = /^([^-\s#][^:]*?):/.exec(line);
+    if (keyMatch) {
+      key = keyMatch[1].replace(/^(["'])(.*)\1$/, '$2');
+    }
+  }
+  return (
+    key === 'tags' &&
+    (/^[^-\s#][^:]*?:/.test(current) || /^(\s|-\s)/.test(current)) &&
+    !/^\s*-$/.test(current)
+  );
+}
+
+function shouldRequestCompletion(context: CompletionContext): boolean {
+  if (context.explicit) {
+    return true;
+  }
+  const yaml = yamlTagContext(context);
+  if (yaml !== undefined) {
+    return yaml;
+  }
+  if (context.matchBefore(/\[\[[^\]\n|]*$/)) {
+    return true;
+  }
+  if (context.matchBefore(/(?:^|\s)#[^\s#]*$/)) {
+    return true;
+  }
+  return false;
+}
+
+function validForResult(
+  result: Extract<CompletionProvideResult, { status: 'ok' }>
+): RegExp | undefined {
+  if (result.truncated || result.items.length === 0) {
+    return undefined;
+  }
+  switch (result.items[0].kind) {
+    case 'section':
+      return /^(?!\^)[^\]\n|]*$/;
+    case 'block':
+      return /^\^[^\]\n|]*$/;
+    case 'tag':
+      return /^[^\s,[\]"'#]*$/;
+    default:
+      return /^[^\]\n|#]*$/;
+  }
+}
+
 export function foamCompletion(request: CompletionRequester): Extension {
   const source = async (
     context: CompletionContext
   ): Promise<CompletionResult | null> => {
-    const match = context.matchBefore(/\[\[[^\]\n|#]*$/);
-    if (!match) {
+    if (!shouldRequestCompletion(context)) {
       return null;
     }
 
@@ -102,11 +197,22 @@ export function foamCompletion(request: CompletionRequester): Extension {
       return null;
     }
 
+    const fromOffset = positionToOffset(doc, result.from);
+    const toOffset = positionToOffset(doc, result.to);
+    const replacesLeadingYamlHash =
+      result.items[0]?.kind === 'tag' &&
+      doc.sliceString(fromOffset, fromOffset + 1) === '#';
+    // Host filtered the prefix up to the cursor. CodeMirror would otherwise
+    // filter against the complete replacement range, including the suffix.
+    const replacesSuffix = toOffset > context.pos;
+
     return {
-      from: positionToOffset(doc, result.from),
-      to: positionToOffset(doc, result.to),
+      from: fromOffset,
+      to: toOffset,
       options: result.items.map(toCompletionOption),
-      validFor: result.truncated ? undefined : /^[^\]\n|#]*$/,
+      ...(replacesLeadingYamlHash || replacesSuffix
+        ? { filter: false }
+        : { validFor: validForResult(result) }),
     };
   };
 

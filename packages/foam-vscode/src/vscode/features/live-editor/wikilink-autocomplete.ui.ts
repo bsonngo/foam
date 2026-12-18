@@ -56,6 +56,7 @@ test('provides wikilink and alias completion in Live Preview and Source Mode wit
     );
 
   // 2. Keyboard Enter accepts note suggestion
+  await vscode.page.waitForTimeout(120);
   await vscode.page.keyboard.press('Enter');
   await expect
     .poll(() => readDocText(frame), { timeout: 5000 })

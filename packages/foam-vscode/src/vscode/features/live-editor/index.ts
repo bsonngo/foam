@@ -76,6 +76,14 @@ export default async function liveEditor(
         provideCompletion: createCompletionProvider({
           workspace: foam.workspace,
           graph: foam.graph,
+          tags: foam.tags,
+          parser: foam.services.parser,
+          getOpenDocumentText: uri => {
+            const open = vscode.workspace.textDocuments.find(document =>
+              fromVsCodeUri(document.uri).isEqual(uri)
+            );
+            return open?.getText();
+          },
           getOptions: () => ({
             labelStyle: Config.getCompletionLabel(),
             useAlias: Config.getCompletionUseAlias(),

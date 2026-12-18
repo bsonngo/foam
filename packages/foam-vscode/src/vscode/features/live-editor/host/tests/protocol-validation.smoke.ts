@@ -775,6 +775,22 @@ test('completion.provide validates request parameters and bounded wire-safe resp
           detail: 'folder/note.md',
           filterText: 'Note note',
         },
+        {
+          label: 'Heading One',
+          insertText: 'Heading One',
+          kind: 'section',
+        },
+        {
+          label: '^blk-1',
+          insertText: '^blk-1',
+          kind: 'block',
+          detail: 'paragraph',
+        },
+        {
+          label: 'project/alpha',
+          insertText: 'project/alpha',
+          kind: 'tag',
+        },
       ],
     },
   ]) {
@@ -807,21 +823,21 @@ test('completion.provide validates request parameters and bounded wire-safe resp
       from: { line: 0, character: 2 },
       to: { line: 0, character: 4 },
       truncated: false,
-      items: [{ label: 'Bad', insertText: 'bad]]', kind: 'note' }],
+      items: [{ label: 'Bad', insertText: 'bad]]', kind: 'section' }],
     },
     {
       status: 'ok',
       from: { line: 0, character: 2 },
       to: { line: 0, character: 4 },
       truncated: false,
-      items: [{ label: 'Bad', insertText: 'bad\nline', kind: 'note' }],
+      items: [{ label: 'Bad', insertText: 'bad\nline', kind: 'block' }],
     },
     {
       status: 'ok',
       from: { line: 0, character: 2 },
       to: { line: 0, character: 4 },
       truncated: false,
-      items: [{ label: 'Bad', insertText: 'bad', kind: 'tag' }],
+      items: [{ label: 'Bad', insertText: 'bad', kind: 'unknown' }],
     },
     {
       status: 'ok',
@@ -829,8 +845,19 @@ test('completion.provide validates request parameters and bounded wire-safe resp
       to: { line: 0, character: 4 },
       truncated: false,
       items: [
-        { label: 'Bad', insertText: 'bad', kind: 'note', uri: 'file:///x' },
+        { label: 'Bad', insertText: 'bad', kind: 'tag', uri: 'file:///x' },
       ],
+    },
+    {
+      status: 'ok',
+      from: { line: 0, character: 2 },
+      to: { line: 0, character: 4 },
+      truncated: true,
+      items: Array.from({ length: 400 }, (_, i) => ({
+        label: `${'a'.repeat(400)}-${i}`,
+        insertText: `${'a'.repeat(400)}-${i}`,
+        kind: 'tag',
+      })),
     },
     {
       status: 'ok',
