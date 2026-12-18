@@ -31,6 +31,8 @@ const captured = vi.hoisted(() => ({
     dispose: vi.fn(),
   })),
   showQuickPick: vi.fn(),
+  showWarningMessage: vi.fn(),
+  showErrorMessage: vi.fn(),
   stat: vi.fn(),
   getWorkspaceFolder: vi.fn(),
   resolveMediaResource: vi.fn(),
@@ -59,6 +61,8 @@ vi.mock('vscode', () => ({
     registerCustomEditorProvider: vi.fn(),
     visibleTextEditors: [],
     showQuickPick: captured.showQuickPick,
+    showWarningMessage: captured.showWarningMessage,
+    showErrorMessage: captured.showErrorMessage,
   },
   workspace: {
     textDocuments: [],
@@ -609,4 +613,322 @@ it('guards _foam.liveEditor.openResource against invalid URIs, non-.md files, an
     range: validRange,
     viewColumn: 1,
   });
+});
+
+it('prompts for missing wikilinks, creates via foam-vscode.create-note with exclusiveWrite & sourceContext, refreshes workspace, and opens in Live Preview', async () => {
+  captured.execute.mockReset();
+  captured.showWarningMessage.mockReset();
+  captured.showErrorMessage.mockReset();
+  captured.openAndRevealCalls.length = 0;
+
+  const root = URI.file('/workspace');
+  const parser = createMarkdownParser();
+  const workspace = new FoamWorkspace([root], '.md');
+  const dataStore: IDataStore = {
+    list: async () => [root.joinPath('notes/source.md')],
+    read: async () => null,
+    write: async () => {},
+    delete: async () => {},
+    move: async () => {},
+    exists: async () => false,
+  };
+  workspace.registerProvider(new MarkdownResourceProvider(dataStore, parser));
+  const fetchAndSet = vi.fn(async (uri: URI) =>
+    parser.parse(uri, '# New Note')
+  );
+  workspace.fetchAndSet = fetchAndSet;
+  workspace.set(
+    parser.parse(
+      root.joinPath('notes/source.md'),
+      'See [[new-note#Sec|Alias]].'
+    )
+  );
+
+  let resolveModal!: (value: string | undefined) => void;
+  captured.showWarningMessage.mockImplementation(
+    () =>
+      new Promise<string | undefined>(resolve => {
+        resolveModal = resolve;
+      })
+  );
+  const createdUri = root.joinPath('new-note.md');
+  captured.execute.mockImplementation(async (command: string) => {
+    if (command === 'foam-vscode.create-note') {
+      return { didCreateFile: true, uri: createdUri };
+    }
+    return undefined;
+  });
+
+  const context = { subscriptions: [], extensionUri: undefined };
+  await liveEditor(
+    context as unknown as ExtensionContext,
+    Promise.resolve({ workspace, services: { parser } } as unknown as Foam)
+  );
+
+  const doc = {
+    uri: root.joinPath('notes/source.md'),
+    version: 5,
+    isClosed: false,
+    getText: () => 'See [[new-note#Sec|Alias]].',
+  } as unknown as TextDocument;
+
+  const status = await captured.openLink!(
+    doc,
+    { line: 0, character: 8 },
+    { sessionId: 'session-missing', signal: new AbortController().signal }
+  );
+
+  expect(status).toBe('missing');
+  expect(captured.showWarningMessage).toHaveBeenCalledTimes(1);
+  expect(captured.execute).not.toHaveBeenCalled();
+
+  resolveModal('Create Note');
+  await vi.waitFor(() => {
+    expect(captured.openAndRevealCalls).toHaveLength(1);
+  });
+
+  const createCall = captured.execute.mock.calls.find(
+    call => call[0] === 'foam-vscode.create-note'
+  );
+  expect(createCall).toBeDefined();
+  expect(createCall![1]).toMatchObject({
+    title: 'new-note',
+    notePath: 'new-note.md',
+    onFileExists: 'open',
+    exclusiveWrite: true,
+    sourceContext: {
+      directory: root.joinPath('notes'),
+      selectedText: '',
+    },
+  });
+  expect(typeof createCall![1].validateSourceLink).toBe('function');
+  expect(fetchAndSet).toHaveBeenCalledWith(createdUri);
+  expect(captured.openAndRevealCalls[0]).toEqual({
+    uri: createdUri,
+    range: undefined,
+    viewColumn: undefined,
+  });
+});
+
+it('cancels missing-note creation when modal is dismissed or source document changes, and passes resolve-from-current-dir for relative Markdown links', async () => {
+  captured.execute.mockReset();
+  captured.showWarningMessage.mockReset();
+  captured.openAndRevealCalls.length = 0;
+
+  const root = URI.file('/workspace');
+  const parser = createMarkdownParser();
+  const workspace = new FoamWorkspace([root], '.md');
+  const dataStore: IDataStore = {
+    list: async () => [root.joinPath('notes/source.md')],
+    read: async () => null,
+    write: async () => {},
+    delete: async () => {},
+    move: async () => {},
+    exists: async () => false,
+  };
+  workspace.registerProvider(new MarkdownResourceProvider(dataStore, parser));
+  workspace.fetchAndSet = vi.fn(async uri => parser.parse(uri, '# Sub'));
+  workspace.set(
+    parser.parse(
+      root.joinPath('notes/source.md'),
+      'See [New](./sub/new.md) and [[cancel-me]].'
+    )
+  );
+
+  const context = { subscriptions: [], extensionUri: undefined };
+  await liveEditor(
+    context as unknown as ExtensionContext,
+    Promise.resolve({ workspace, services: { parser } } as unknown as Foam)
+  );
+
+  // 1. Cancel on modal
+  captured.showWarningMessage.mockResolvedValueOnce(undefined);
+  let docText = 'See [New](./sub/new.md) and [[cancel-me]].';
+  let docVersion = 1;
+  const doc = {
+    uri: root.joinPath('notes/source.md'),
+    get version() {
+      return docVersion;
+    },
+    isClosed: false,
+    getText: () => docText,
+  } as unknown as TextDocument;
+
+  expect(
+    await captured.openLink!(
+      doc,
+      { line: 0, character: 32 },
+      { sessionId: 's-cancel', signal: new AbortController().signal }
+    )
+  ).toBe('missing');
+  await vi.waitFor(() => {
+    expect(captured.showWarningMessage).toHaveBeenCalledTimes(1);
+  });
+  expect(captured.execute).not.toHaveBeenCalled();
+
+  // 2. Source edited before confirmation finishes
+  let resolveSlow!: (v: string | undefined) => void;
+  captured.showWarningMessage.mockImplementationOnce(
+    () =>
+      new Promise<string | undefined>(resolve => {
+        resolveSlow = resolve;
+      })
+  );
+  await captured.openLink!(
+    doc,
+    { line: 0, character: 32 },
+    { sessionId: 's-edit', signal: new AbortController().signal }
+  );
+  docVersion = 2;
+  docText = 'Edited away';
+  for (const listener of captured.onDidChangeListeners) {
+    listener({ document: doc, contentChanges: [{ text: 'x' }] });
+  }
+  resolveSlow('Create Note');
+  await Promise.resolve();
+  expect(captured.execute).not.toHaveBeenCalled();
+
+  // 3. Relative Markdown link passes onRelativeNotePath: 'resolve-from-current-dir'
+  docVersion = 3;
+  docText = 'See [New](./sub/new.md) and [[cancel-me]].';
+  const relTarget = root.joinPath('notes/sub/new.md');
+  captured.showWarningMessage.mockResolvedValueOnce('Create Note');
+  captured.execute.mockImplementation(async (cmd: string) =>
+    cmd === 'foam-vscode.create-note'
+      ? { didCreateFile: true, uri: relTarget }
+      : undefined
+  );
+  await captured.openLink!(
+    doc,
+    { line: 0, character: 6 },
+    { sessionId: 's-rel', signal: new AbortController().signal }
+  );
+  await vi.waitFor(() => {
+    expect(captured.openAndRevealCalls).toHaveLength(1);
+  });
+  const relCall = captured.execute.mock.calls.find(
+    call => call[0] === 'foam-vscode.create-note'
+  );
+  expect(relCall![1]).toMatchObject({
+    notePath: './sub/new.md',
+    onRelativeNotePath: 'resolve-from-current-dir',
+    exclusiveWrite: true,
+  });
+});
+
+it('handles uppercase .MD extension without doubling .md and distinguishes self-edit from user edit during create-note', async () => {
+  captured.execute.mockReset();
+  captured.showWarningMessage.mockReset();
+  captured.openAndRevealCalls.length = 0;
+
+  const root = URI.file('/workspace');
+  const parser = createMarkdownParser();
+  const workspace = new FoamWorkspace([root], '.md');
+  const dataStore: IDataStore = {
+    list: async () => [root.joinPath('source.md')],
+    read: async () => null,
+    write: async () => {},
+    delete: async () => {},
+    move: async () => {},
+    exists: async () => false,
+  };
+  workspace.registerProvider(new MarkdownResourceProvider(dataStore, parser));
+  const fetchAndSet = vi.fn(async (uri: URI) => parser.parse(uri, '# Note'));
+  workspace.fetchAndSet = fetchAndSet;
+  workspace.set(
+    parser.parse(root.joinPath('source.md'), 'See [[new.MD]] and [[other]].')
+  );
+
+  const context = { subscriptions: [], extensionUri: undefined };
+  await liveEditor(
+    context as unknown as ExtensionContext,
+    Promise.resolve({ workspace, services: { parser } } as unknown as Foam)
+  );
+
+  let docVersion = 1;
+  let docText = 'See [[new.MD]] and [[other]].';
+  const doc = {
+    uri: root.joinPath('source.md'),
+    get version() {
+      return docVersion;
+    },
+    isClosed: false,
+    getText: () => docText,
+  } as unknown as TextDocument;
+
+  // 1. Uppercase .MD extension + self-initiated #1327 link edit still opens note
+  const upperUri = root.joinPath('new.MD');
+  captured.showWarningMessage.mockResolvedValueOnce('Create Note');
+  captured.execute.mockImplementationOnce(async () => {
+    docVersion = 2;
+    docText = 'See [[renamed]] and [[other]].';
+    for (const listener of captured.onDidChangeListeners) {
+      listener({
+        document: doc,
+        contentChanges: [
+          {
+            range: {
+              start: { line: 0, character: 4 },
+              end: { line: 0, character: 14 },
+            },
+            text: '[[renamed]]',
+          },
+        ],
+      });
+    }
+    return { didCreateFile: true, uri: upperUri };
+  });
+
+  await captured.openLink!(
+    doc,
+    { line: 0, character: 8 },
+    { sessionId: 's-upper', signal: new AbortController().signal }
+  );
+  await vi.waitFor(() => {
+    expect(captured.openAndRevealCalls).toHaveLength(1);
+  });
+  expect(captured.execute.mock.calls[0][1]).toMatchObject({
+    title: 'new',
+    notePath: 'new.MD',
+  });
+
+  // 2. Real user edit on another line during createNote aborts refreshWorkspace & openNote
+  docVersion = 3;
+  docText = 'See [[renamed]] and [[other]].\nLine 2';
+  const otherUri = root.joinPath('other.md');
+  captured.showWarningMessage.mockResolvedValueOnce('Create Note');
+  captured.execute.mockImplementationOnce(async () => {
+    docVersion = 4;
+    docText = 'See [[renamed]] and [[other]].\nUser edited line 2';
+    for (const listener of captured.onDidChangeListeners) {
+      listener({
+        document: doc,
+        contentChanges: [
+          {
+            range: {
+              start: { line: 1, character: 0 },
+              end: { line: 1, character: 6 },
+            },
+            text: 'User edited line 2',
+          },
+        ],
+      });
+    }
+    return { didCreateFile: true, uri: otherUri };
+  });
+
+  await captured.openLink!(
+    doc,
+    { line: 0, character: 22 },
+    { sessionId: 's-user-edit', signal: new AbortController().signal }
+  );
+  await vi.waitFor(() => {
+    expect(
+      captured.execute.mock.calls.filter(
+        call => call[0] === 'foam-vscode.create-note'
+      )
+    ).toHaveLength(2);
+  });
+  expect(fetchAndSet).toHaveBeenCalledTimes(1);
+  expect(captured.openAndRevealCalls).toHaveLength(1);
 });

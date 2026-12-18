@@ -10,7 +10,10 @@ import {
 import type { IDataStore } from '@foam/core';
 import type { TextRange } from '../../shared/protocol';
 import { createLinkNavigator } from '../link-navigator';
-import type { AmbiguousLinkContext } from '../link-navigator';
+import type {
+  AmbiguousLinkContext,
+  MissingLinkContext,
+} from '../link-navigator';
 
 interface OpenedTarget {
   uri: URI;
@@ -982,5 +985,142 @@ describe('link navigator media & attachments (P05-S2a follow-up)', () => {
     expect(opened).toEqual([
       { uri: root.joinPath('b/dup.png'), range: undefined },
     ]);
+  });
+});
+
+describe('link navigator missing note callback (P05-S1b-B)', () => {
+  it('emits onMissingLink synchronously for valid missing Markdown wikilinks and Markdown links including dirty source', async () => {
+    const dirtySource = [
+      '[[missing]]',
+      '[[missing#Heading|Alias]]',
+      '[[missing#^blk-1]]',
+      '[[folder/new-note]]',
+      '[Rel](missing.md)',
+      '[Nested](./sub/new-note.md)',
+    ].join(' ');
+    const { root, opened, openLink } = setupWorkspace({
+      'notes/source.md': '# Indexed without links',
+    });
+
+    const emitted: MissingLinkContext[] = [];
+    const needles = [
+      'missing]]',
+      'Alias',
+      'blk-1',
+      'folder/new-note',
+      'Rel',
+      'Nested',
+    ];
+    for (const needle of needles) {
+      const status = await openLink(
+        root.joinPath('notes/source.md'),
+        dirtySource,
+        { line: 0, character: dirtySource.indexOf(needle) + 1 },
+        undefined,
+        ctx => {
+          emitted.push(ctx);
+        }
+      );
+      expect(status).toBe('missing');
+    }
+
+    expect(opened).toEqual([]);
+    expect(
+      emitted.map(e => ({
+        rawTarget: e.rawTarget,
+        linkType: e.linkType,
+        fragment: e.fragment,
+        rawText: e.link.rawText,
+      }))
+    ).toEqual([
+      {
+        rawTarget: 'missing',
+        linkType: 'wikilink',
+        fragment: { section: '', blockId: '' },
+        rawText: '[[missing]]',
+      },
+      {
+        rawTarget: 'missing',
+        linkType: 'wikilink',
+        fragment: { section: 'Heading', blockId: '' },
+        rawText: '[[missing#Heading|Alias]]',
+      },
+      {
+        rawTarget: 'missing',
+        linkType: 'wikilink',
+        fragment: { section: '', blockId: 'blk-1' },
+        rawText: '[[missing#^blk-1]]',
+      },
+      {
+        rawTarget: 'folder/new-note',
+        linkType: 'wikilink',
+        fragment: { section: '', blockId: '' },
+        rawText: '[[folder/new-note]]',
+      },
+      {
+        rawTarget: 'missing.md',
+        linkType: 'link',
+        fragment: { section: '', blockId: '' },
+        rawText: '[Rel](missing.md)',
+      },
+      {
+        rawTarget: './sub/new-note.md',
+        linkType: 'link',
+        fragment: { section: '', blockId: '' },
+        rawText: '[Nested](./sub/new-note.md)',
+      },
+    ]);
+  });
+
+  it('does not emit onMissingLink for non-Markdown links, escapes, disallowed schemes, or invalid Windows filenames', async () => {
+    const sourceText = [
+      '[[missing.png]]',
+      '[Pdf](doc.pdf)',
+      '[Escape](../escape.md)',
+      '[Http](https://example.com)',
+      '[File](file:///c:/outside.md)',
+      '[[bad:name]]',
+      '[[bad*name]]',
+      '[[bad?name]]',
+      '[[CON]]',
+      '[[nul.md]]',
+      '[[trailing.]]',
+      '[[trailing ]]',
+      '[Backslash](a\\b.md)',
+    ].join(' ');
+    const { root, openLink } = setupWorkspace({
+      'notes/source.md': sourceText,
+    });
+
+    const emitted: MissingLinkContext[] = [];
+    const needles = [
+      'missing.png',
+      'Pdf',
+      'Escape',
+      'Http',
+      'File',
+      'bad:name',
+      'bad*name',
+      'bad?name',
+      'CON',
+      'nul.md',
+      'trailing.',
+      'trailing ',
+      'Backslash',
+    ];
+    for (const needle of needles) {
+      const status = await openLink(
+        root.joinPath('notes/source.md'),
+        sourceText,
+        { line: 0, character: sourceText.indexOf(needle) + 1 },
+        undefined,
+        ctx => {
+          emitted.push(ctx);
+        }
+      );
+      expect(['missing', 'unsupported']).toContain(status);
+    }
+
+    expect(emitted).toEqual([]);
   });
 });

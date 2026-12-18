@@ -24,6 +24,7 @@ import { ResourceLink } from '@foam/core';
 import { toVsCodeRange, toVsCodeUri } from '../../utils/vsc-utils';
 import { Logger } from '@foam/core';
 import { getTelemetry } from '../../services/telemetry';
+import { UserCancelledOperation } from '../../services/errors';
 
 export default async function activate(
   context: ExtensionContext,
@@ -86,6 +87,12 @@ interface CreateNoteArgs {
     | 'resolve-from-current-dir'
     | 'ask'
     | 'cancel';
+  /** Explicit editor context for callers without a TextEditor. */
+  sourceContext?: { directory: URI; selectedText?: string };
+  /** Rechecks a source link after prompts and before edits. */
+  validateSourceLink?: () => boolean;
+  /** Uses atomic exclusive disk creation without opening a Native TextEditor. */
+  exclusiveWrite?: boolean;
 }
 
 /**
@@ -183,7 +190,7 @@ export async function createNote(args: CreateNoteArgs, foam: Foam) {
     foamDate,
     args.title,
     locale,
-    new VsCodeVariableProvider()
+    new VsCodeVariableProvider(args.sourceContext)
   );
 
   if (Logger.getLevel() === 'debug') {
@@ -202,10 +209,29 @@ export async function createNote(args: CreateNoteArgs, foam: Foam) {
     fallbackFilepath,
     onFileExists: args.onFileExists,
     onRelativePath: args.onRelativeNotePath,
+    sourceContext: args.sourceContext,
+    replaceSelectionWithLink: args.sourceContext ? false : undefined,
+    exclusiveWrite: args.exclusiveWrite,
+    beforeWrite: args.validateSourceLink
+      ? async () => {
+          if (!args.validateSourceLink!()) {
+            throw new UserCancelledOperation(
+              'The source link changed before note creation.'
+            );
+          }
+        }
+      : undefined,
   });
 
   // Handle source link updates for placeholders
-  if (args.sourceLink && createdNote.uri) {
+  if (
+    args.sourceLink &&
+    args.sourceLink.data.type === 'wikilink' &&
+    createdNote.uri
+  ) {
+    if (args.validateSourceLink && !args.validateSourceLink()) {
+      return createdNote;
+    }
     const identifier = foam.workspace.getIdentifier(createdNote.uri);
     const edit = MarkdownLink.createUpdateLinkEdit(args.sourceLink.data, {
       target: identifier,

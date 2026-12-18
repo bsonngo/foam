@@ -1,6 +1,6 @@
 import * as vscode from 'vscode';
 import { fromVsCodeUri, toVsCodeUri } from '../../utils/vsc-utils';
-import { Config } from '@foam/core';
+import { Config, Location, Range } from '@foam/core';
 import type { Foam, URI } from '@foam/core';
 import {
   LivePreviewEditorProvider,
@@ -24,6 +24,7 @@ import {
   createAmbiguousLinkPicker,
   type AmbiguousLinkPickItem,
 } from './host/ambiguous-link-picker';
+import { createMissingNoteCreator } from './host/missing-note-creator';
 import { createNoteEmbedResolver } from './host/note-embed-resolver';
 import {
   isCanonicalPathWithinRoots,
@@ -79,12 +80,16 @@ export default async function liveEditor(
         resolve: ReturnType<typeof createNoteEmbedResolver>;
         openLink: ReturnType<typeof createLinkNavigator>;
         ambiguousPicker: ReturnType<typeof createAmbiguousLinkPicker>;
+        missingNoteCreator: ReturnType<typeof createMissingNoteCreator>;
         provideCompletion: ReturnType<typeof createCompletionProvider>;
         provideHover: ReturnType<typeof createHoverProvider>;
       }>
     | undefined;
   let activeAmbiguousPicker:
     | ReturnType<typeof createAmbiguousLinkPicker>
+    | undefined;
+  let activeMissingNoteCreator:
+    | ReturnType<typeof createMissingNoteCreator>
     | undefined;
   const getResolverState = () =>
     (resolverState ??= foamPromise.then(foam => {
@@ -110,6 +115,69 @@ export default async function liveEditor(
         },
       });
       activeAmbiguousPicker = ambiguousPicker;
+      const missingNoteCreator = createMissingNoteCreator({
+        confirmCreate: async displayName => {
+          const choice = await vscode.window.showWarningMessage(
+            `Create note "${displayName}"?`,
+            { modal: true },
+            'Create Note'
+          );
+          return choice === 'Create Note';
+        },
+        createNote: async (missingContext, isSourceValid) => {
+          const defaultExtension = foam.workspace.defaultExtension || '.md';
+          const rawTarget = missingContext.rawTarget;
+          const hasDefaultExt = rawTarget
+            .toLowerCase()
+            .endsWith(defaultExtension.toLowerCase());
+          const title = hasDefaultExt
+            ? rawTarget.slice(0, -defaultExtension.length)
+            : rawTarget;
+          const notePath = hasDefaultExt
+            ? rawTarget
+            : rawTarget + defaultExtension;
+          const isRelativeMarkdownLink =
+            missingContext.linkType === 'link' && !rawTarget.startsWith('/');
+          return vscode.commands.executeCommand<{
+            didCreateFile: boolean;
+            uri: URI | undefined;
+          }>('foam-vscode.create-note', {
+            title,
+            notePath,
+            sourceLink: Location.forObjectWithRange(
+              missingContext.sourceUri,
+              missingContext.link
+            ),
+            onFileExists: 'open',
+            onRelativeNotePath: isRelativeMarkdownLink
+              ? 'resolve-from-current-dir'
+              : undefined,
+            sourceContext: {
+              directory: missingContext.sourceUri.getDirectory(),
+              selectedText: '',
+            },
+            validateSourceLink: isSourceValid,
+            exclusiveWrite: true,
+          });
+        },
+        refreshWorkspace: async uri => {
+          await foam.workspace.fetchAndSet(uri);
+        },
+        openNote: async uri => {
+          await revealCoordinator.openAndReveal(uri.asPlain());
+        },
+        onError: error => {
+          const message =
+            error instanceof Error ? error.message : 'Unknown error';
+          if (message.includes('User did not provide')) {
+            return;
+          }
+          void vscode.window.showErrorMessage(
+            `Foam could not create the linked note: ${message}`
+          );
+        },
+      });
+      activeMissingNoteCreator = missingNoteCreator;
       const getOpenDocument = (uri: URI) => {
         const document = vscode.workspace.textDocuments.find(open =>
           fromVsCodeUri(open.uri).isEqual(uri)
@@ -141,6 +209,7 @@ export default async function liveEditor(
       return {
         foam,
         ambiguousPicker,
+        missingNoteCreator,
         provideCompletion: createCompletionProvider({
           workspace: foam.workspace,
           graph: foam.graph,
@@ -266,9 +335,18 @@ export default async function liveEditor(
       });
     },
     async (document, position, session) => {
-      const { openLink, ambiguousPicker } = await getResolverState();
+      const { foam, openLink, ambiguousPicker, missingNoteCreator } =
+        await getResolverState();
       const capturedVersion = document.version;
       const capturedUri = fromVsCodeUri(document.uri);
+      const watchSourceChange = (onChange: () => void) => {
+        const sub = vscode.workspace.onDidChangeTextDocument(event => {
+          if (event.document === document && event.contentChanges.length > 0) {
+            onChange();
+          }
+        });
+        return () => sub.dispose();
+      };
       return openLink(
         capturedUri,
         document.getText(),
@@ -281,20 +359,73 @@ export default async function liveEditor(
                 sourceVersion: capturedVersion,
                 isSourceValid: () =>
                   !document.isClosed && document.version === capturedVersion,
-                watchSourceChange: onChange => {
-                  const sub = vscode.workspace.onDidChangeTextDocument(
-                    event => {
-                      if (
-                        event.document === document &&
-                        event.contentChanges.length > 0
-                      ) {
-                        onChange();
-                      }
-                    }
-                  );
-                  return () => sub.dispose();
-                },
+                watchSourceChange,
                 context: ambiguousContext,
+              });
+            }
+          : undefined,
+        session
+          ? missingContext => {
+              const isMissingSourceValid = () => {
+                if (document.isClosed || document.version !== capturedVersion) {
+                  return false;
+                }
+                const parsed = foam.services.parser.parse(
+                  capturedUri,
+                  document.getText()
+                );
+                const liveLink = parsed.links.find(
+                  candidate =>
+                    Range.containsPosition(candidate.range, position) &&
+                    candidate.rawText === missingContext.link.rawText &&
+                    candidate.range.start.line ===
+                      missingContext.linkRange.start.line &&
+                    candidate.range.start.character ===
+                      missingContext.linkRange.start.character &&
+                    candidate.range.end.line ===
+                      missingContext.linkRange.end.line &&
+                    candidate.range.end.character ===
+                      missingContext.linkRange.end.character
+                );
+                return Boolean(liveLink);
+              };
+              const watchMissingSourceChange = (onChange: () => void) => {
+                const sub = vscode.workspace.onDidChangeTextDocument(event => {
+                  if (
+                    event.document !== document ||
+                    event.contentChanges.length === 0
+                  ) {
+                    return;
+                  }
+                  if (
+                    missingContext.linkType === 'wikilink' &&
+                    event.contentChanges.length === 1
+                  ) {
+                    const change = event.contentChanges[0];
+                    const r = missingContext.linkRange;
+                    if (
+                      change.range &&
+                      change.range.start.line === r.start.line &&
+                      change.range.start.character === r.start.character &&
+                      change.range.end.line === r.end.line &&
+                      change.range.end.character === r.end.character &&
+                      change.text.startsWith('[[') &&
+                      change.text.endsWith(']]')
+                    ) {
+                      return;
+                    }
+                  }
+                  onChange();
+                });
+                return () => sub.dispose();
+              };
+              missingNoteCreator.schedule({
+                sessionId: session.sessionId,
+                sessionSignal: session.signal,
+                sourceVersion: capturedVersion,
+                isSourceValid: isMissingSourceValid,
+                watchSourceChange: watchMissingSourceChange,
+                context: missingContext,
               });
             }
           : undefined
@@ -322,6 +453,7 @@ export default async function liveEditor(
   context.subscriptions.push(
     new vscode.Disposable(() => {
       activeAmbiguousPicker?.dispose();
+      activeMissingNoteCreator?.dispose();
       revealCoordinator.dispose();
     }),
     registerLivePreviewNavigation({

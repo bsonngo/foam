@@ -854,4 +854,78 @@ Template content using FOAM_CURRENT_DIR`,
       await deleteFile(resultInSubdir.uri);
     });
   });
+
+  describe('Live Preview sourceContext & validateSourceLink (P05-S1b-B)', () => {
+    it('isolates sourceContext from unrelated activeTextEditor selection and directory', async () => {
+      await closeEditors();
+      const unrelated = await createFile('Unrelated selected text content');
+      const { editor } = await showInEditor(unrelated.uri);
+      editor.selection = new Selection(0, 0, 0, 9);
+
+      const sourceDir = unrelated.uri.getDirectory().joinPath('live-dir');
+      const target = sourceDir.joinPath('isolated-note.md');
+      const link: ResourceLink = {
+        type: 'wikilink',
+        rawText: '[[isolated-note]]',
+        range: Range.create(0, 0, 0, 17),
+        isEmbed: false,
+      };
+      try {
+        const res = await createNote(
+          {
+            title: 'isolated-note',
+            notePath: 'isolated-note.md',
+            sourceLink: Location.forObjectWithRange(
+              sourceDir.joinPath('source.md'),
+              link
+            ),
+            onFileExists: 'open',
+            onRelativeNotePath: 'resolve-from-current-dir',
+            sourceContext: { directory: sourceDir, selectedText: '' },
+            exclusiveWrite: true,
+          } as Parameters<typeof createNote>[0],
+          makeFoamMock()
+        );
+        expect(res.didCreateFile).toBe(true);
+        expectSameUri(res.uri, target);
+        expect(await readFile(target)).not.toContain('Unrelated');
+        expect(editor.document.getText()).toBe(
+          'Unrelated selected text content'
+        );
+      } finally {
+        await closeEditors();
+        await deleteFile(unrelated.uri);
+        await deleteFile(target);
+      }
+    });
+
+    it('skips creating when validateSourceLink returns false', async () => {
+      await closeEditors();
+      const target = getUriInWorkspace();
+      const link: ResourceLink = {
+        type: 'wikilink',
+        rawText: `[[${target.getName()}]]`,
+        range: Range.create(0, 0, 0, 10),
+        isEmbed: false,
+      };
+      try {
+        await createNote(
+          {
+            title: target.getName(),
+            notePath: target,
+            sourceLink: Location.forObjectWithRange(
+              getUriInWorkspace('source.md'),
+              link
+            ),
+            validateSourceLink: () => false,
+            exclusiveWrite: true,
+          } as Parameters<typeof createNote>[0],
+          makeFoamMock()
+        );
+      } catch {
+        // UserCancelledOperation expected
+      }
+      expect(existsSync(target.toFsPath())).toBe(false);
+    });
+  });
 });

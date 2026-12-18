@@ -1,3 +1,6 @@
+import * as nodeFs from 'node:fs';
+import type { FileHandle } from 'node:fs/promises';
+import path from 'node:path';
 import { SnippetString, ViewColumn, commands, window, workspace } from 'vscode';
 import {
   Foam,
@@ -22,6 +25,7 @@ import {
   getCurrentEditorDirectory,
   openUnsavedDocAndFocus,
   replaceSelection,
+  writeFile,
 } from './editor';
 import { getFoamVsCodeConfig } from '../config';
 import { toVsCodeUri } from '../utils/vsc-utils';
@@ -45,7 +49,7 @@ export type OnRelativePathStrategy =
   | ((filePath: URI) => Promise<URI | undefined>);
 
 const createFnForOnRelativePathStrategy =
-  (onRelativePath: OnRelativePathStrategy | undefined) =>
+  (onRelativePath: OnRelativePathStrategy | undefined, sourceDirectory?: URI) =>
   async (existingFile: URI) => {
     if (isNone(onRelativePath)) {
       onRelativePath =
@@ -61,7 +65,9 @@ const createFnForOnRelativePathStrategy =
     switch (onRelativePath) {
       case 'resolve-from-current-dir':
         try {
-          return getCurrentEditorDirectory().joinPath(existingFile.path);
+          return (sourceDirectory ?? getCurrentEditorDirectory()).joinPath(
+            existingFile.path
+          );
         } catch (e) {
           return asAbsoluteWorkspaceUri(existingFile);
         }
@@ -80,13 +86,16 @@ const createFnForOnRelativePathStrategy =
   };
 
 const createFnForOnFileExistsStrategy =
-  (onFileExists: OnFileExistStrategy) =>
+  (onFileExists: OnFileExistStrategy, skipDefaultOpen = false) =>
   async (existingFile: URI, intent: NoteTargetIntent) => {
     if (typeof onFileExists === 'function') {
       return onFileExists(existingFile, intent);
     }
     switch (onFileExists) {
       case 'open': {
+        if (skipDefaultOpen) {
+          return undefined;
+        }
         const unsaved = findUnsavedDocAt(existingFile);
         await (unsaved
           ? window.showTextDocument(unsaved)
@@ -152,6 +161,124 @@ export interface CreateNoteOptions {
   onRelativePath?: OnRelativePathStrategy;
   /** Replace the editor selection with a link to the new note. Default true. */
   replaceSelectionWithLink?: boolean;
+  /** Explicit editor context for callers without a TextEditor. */
+  sourceContext?: { directory: URI; selectedText?: string };
+  /** Hook invoked immediately before writing the target note. */
+  beforeWrite?: (uri: URI) => Promise<void>;
+  /**
+   * Atomically creates the file without opening a Native TextEditor or
+   * overwriting a competing file created after the existence check.
+   */
+  exclusiveWrite?: boolean;
+}
+
+class ExclusiveWriteExistsError extends Error {
+  constructor(readonly uri: URI) {
+    super(`Note already exists: ${uri.toString()}`);
+  }
+}
+
+function findClosingBrace(text: string, start: number): number {
+  let depth = 1;
+  for (let i = start; i < text.length; i++) {
+    if (text[i] === '\\' && i + 1 < text.length) {
+      i++;
+      continue;
+    }
+    if (text[i] === '{') {
+      depth++;
+    } else if (text[i] === '}' && --depth === 0) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Materializes VS Code snippet placeholder defaults and unescapes snippet
+ * tokens so non-interactive exclusive disk writes never persist raw `${1:...}`
+ * or `\$` syntax.
+ */
+function materializeSnippetDefaults(content: string): string {
+  let out = '';
+  for (let i = 0; i < content.length; i++) {
+    const ch = content[i];
+    if (ch === '\\' && i + 1 < content.length) {
+      const next = content[i + 1];
+      if (next === '$' || next === '}' || next === '\\') {
+        out += next;
+        i++;
+        continue;
+      }
+    }
+    if (ch === '$' && i + 1 < content.length) {
+      if (content[i + 1] === '{') {
+        const close = findClosingBrace(content, i + 2);
+        if (close >= 0) {
+          const inner = content.slice(i + 2, close);
+          const choice = /^\d+\|([^|]*)\|$/.exec(inner);
+          if (choice) {
+            out += choice[1].split(',')[0] ?? '';
+            i = close;
+            continue;
+          }
+          const colon = inner.indexOf(':');
+          if (colon >= 0 && /^\d+$/.test(inner.slice(0, colon))) {
+            out += materializeSnippetDefaults(inner.slice(colon + 1));
+            i = close;
+            continue;
+          }
+          if (/^\d+$/.test(inner)) {
+            i = close;
+            continue;
+          }
+        }
+      } else {
+        const tabstop = /^\d+/.exec(content.slice(i + 1));
+        if (tabstop) {
+          i += tabstop[0].length;
+          continue;
+        }
+      }
+    }
+    out += ch;
+  }
+  return out;
+}
+
+async function writeExclusiveNote(uri: URI, content: string, roots: URI[]) {
+  const materialized = materializeSnippetDefaults(content);
+  await assertInsideWorkspace(uri, roots);
+  const fsPromises = nodeFs.promises;
+  if (uri.scheme === 'file' && fsPromises) {
+    const fsPath = uri.toFsPath();
+    await fsPromises.mkdir(path.dirname(fsPath), { recursive: true });
+    await assertInsideWorkspace(uri, roots);
+    let handle: FileHandle;
+    try {
+      handle = await fsPromises.open(fsPath, 'wx');
+    } catch (error) {
+      if (
+        error &&
+        typeof error === 'object' &&
+        'code' in error &&
+        error.code === 'EEXIST'
+      ) {
+        throw new ExclusiveWriteExistsError(uri);
+      }
+      throw error;
+    }
+    try {
+      await handle.writeFile(materialized, 'utf8');
+    } finally {
+      await handle.close();
+    }
+    return;
+  }
+  if (await fileExists(uri)) {
+    throw new ExclusiveWriteExistsError(uri);
+  }
+  await writeFile(uri, materialized);
 }
 
 export const NoteFactory = {
@@ -164,20 +291,33 @@ export const NoteFactory = {
     foam: Foam,
     options: CreateNoteOptions
   ): Promise<{ didCreateFile: boolean; uri: URI | undefined }> => {
-    const { replaceSelectionWithLink = true } = options;
-    const selectedContent = findSelectionContent();
+    const { replaceSelectionWithLink = true, exclusiveWrite = false } = options;
+    const selectedContent = options.sourceContext
+      ? undefined
+      : findSelectionContent();
     const hooks: NoteCreationHooks = {
       loadTemplate: options.loadTemplate,
       fileExists: async uri => {
         // Every candidate, before `onFileExists` may delete a file there.
-        if (!workspace.isTrusted) {
+        if (exclusiveWrite || !workspace.isTrusted) {
           await assertInsideWorkspace(uri, foam.workspace.roots);
         }
         return (await fileExists(uri)) || findUnsavedDocAt(uri) !== undefined;
       },
-      onFileExists: createFnForOnFileExistsStrategy(options.onFileExists),
-      onRelativePath: createFnForOnRelativePathStrategy(options.onRelativePath),
+      onFileExists: createFnForOnFileExistsStrategy(
+        options.onFileExists,
+        exclusiveWrite
+      ),
+      onRelativePath: createFnForOnRelativePathStrategy(
+        options.onRelativePath,
+        options.sourceContext?.directory
+      ),
       writeNote: async (uri, content) => {
+        await options.beforeWrite?.(uri);
+        if (exclusiveWrite) {
+          await writeExclusiveNote(uri, content, foam.workspace.roots);
+          return;
+        }
         if (!workspace.isTrusted) {
           await assertInsideWorkspace(uri, foam.workspace.roots);
         }
@@ -196,12 +336,14 @@ export const NoteFactory = {
           );
         }
       },
-      openUnsaved: async (content, uri) =>
-        openUnsavedDocAndFocus(
-          new SnippetString(content),
-          uri,
-          selectedContent ? ViewColumn.Beside : ViewColumn.Active
-        ),
+      openUnsaved: exclusiveWrite
+        ? undefined
+        : async (content, uri) =>
+            openUnsavedDocAndFocus(
+              new SnippetString(content),
+              uri,
+              selectedContent ? ViewColumn.Beside : ViewColumn.Active
+            ),
     };
 
     let outcome: NoteCreationOutcome;
@@ -212,11 +354,14 @@ export const NoteFactory = {
           trigger: options.trigger,
           resolver: options.resolver,
           fallbackFilepath: options.fallbackFilepath,
-          isTrusted: workspace.isTrusted,
+          isTrusted: exclusiveWrite ? false : workspace.isTrusted,
         },
         hooks
       );
     } catch (err) {
+      if (err instanceof ExclusiveWriteExistsError) {
+        return { didCreateFile: false, uri: err.uri };
+      }
       if (err instanceof FoamError && err.code === 'invalid_input') {
         throw new Error(
           `${err.message}. The workspace is in Restricted Mode: trust it to allow this.`

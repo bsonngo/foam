@@ -1,4 +1,10 @@
-import { FoamWorkspace, MarkdownLink, Range, toSlug } from '@foam/core';
+import {
+  FoamWorkspace,
+  MarkdownLink,
+  Range,
+  ResourceLink,
+  toSlug,
+} from '@foam/core';
 import type { Resource, ResourceParser, URI } from '@foam/core';
 import type {
   LinkOpenStatus,
@@ -18,6 +24,15 @@ export interface AmbiguousLinkContext {
   ): Promise<LinkOpenStatus>;
 }
 
+export interface MissingLinkContext {
+  sourceUri: URI;
+  link: ResourceLink;
+  linkRange: TextRange;
+  rawTarget: string;
+  linkType: 'wikilink' | 'link';
+  fragment: { section: string; blockId: string };
+}
+
 export interface LinkNavigatorDependencies {
   workspace: FoamWorkspace;
   parser: ResourceParser;
@@ -27,6 +42,7 @@ export interface LinkNavigatorDependencies {
   ): string | undefined | Promise<string | undefined>;
   exists?(uri: URI): boolean | Promise<boolean>;
   onAmbiguousLink?(context: AmbiguousLinkContext): void;
+  onMissingLink?(context: MissingLinkContext): void;
 }
 
 const SELF_MD_FRAGMENT_LINK =
@@ -82,6 +98,52 @@ export function isValidPosition(text: string, position: TextPosition): boolean {
 
 export function hasDisallowedScheme(target: string): boolean {
   return /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(target) || target.startsWith('//');
+}
+
+const INVALID_WINDOWS_FILENAME_CHARS = /[<>:"\\|?*\x00-\x1f]/;
+const RESERVED_WINDOWS_NAMES =
+  /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i;
+
+export function isValidMissingNoteTarget(
+  target: string,
+  defaultExtension = '.md'
+): boolean {
+  if (!target || target.includes('\\') || hasDisallowedScheme(target)) {
+    return false;
+  }
+  const trimmed = target.startsWith('./')
+    ? target.slice(2)
+    : target.startsWith('/')
+    ? target.slice(1)
+    : target;
+  if (!trimmed || trimmed.endsWith('/')) {
+    return false;
+  }
+  const segments = trimmed.split('/');
+  for (const segment of segments) {
+    if (
+      !segment ||
+      segment === '.' ||
+      segment === '..' ||
+      segment.startsWith('.') ||
+      segment.endsWith('.') ||
+      segment.endsWith(' ') ||
+      INVALID_WINDOWS_FILENAME_CHARS.test(segment) ||
+      RESERVED_WINDOWS_NAMES.test(segment)
+    ) {
+      return false;
+    }
+  }
+  const lastSegment = segments[segments.length - 1];
+  const dotIndex = lastSegment.lastIndexOf('.');
+  if (dotIndex >= 0) {
+    const ext = lastSegment.slice(dotIndex).toLowerCase();
+    const expectedExt = (defaultExtension || '.md').toLowerCase();
+    if (ext !== expectedExt && ext !== '.md') {
+      return false;
+    }
+  }
+  return true;
 }
 
 export function escapesWorkspace(
@@ -305,6 +367,7 @@ export function createLinkNavigator({
   getOpenDocumentText,
   exists,
   onAmbiguousLink,
+  onMissingLink,
 }: LinkNavigatorDependencies) {
   async function resolveFragmentForTarget(
     targetResource: Resource,
@@ -356,7 +419,8 @@ export function createLinkNavigator({
     sourceUri: URI,
     text: string,
     position: TextPosition,
-    onAmbiguous?: (context: AmbiguousLinkContext) => void
+    onAmbiguous?: (context: AmbiguousLinkContext) => void,
+    onMissing?: (context: MissingLinkContext) => void
   ): Promise<LinkOpenStatus> {
     if (
       !sourceUri.isMarkdown() ||
@@ -533,12 +597,31 @@ export function createLinkNavigator({
         return 'error';
       }
 
+      const notifyMissing = () => {
+        if (
+          link &&
+          !(link.type === 'link' && ResourceLink.isUnresolvedReference(link)) &&
+          isValidMissingNoteTarget(target, workspace.defaultExtension)
+        ) {
+          (onMissing ?? onMissingLink)?.({
+            sourceUri: sourceUri.asPlain(),
+            link,
+            linkRange: toTextRange(link.range),
+            rawTarget: target,
+            linkType,
+            fragment: { section, blockId },
+          });
+        }
+      };
+
       if (targetUri.isPlaceholder()) {
+        notifyMissing();
         return 'missing';
       }
 
       const found = workspace.find(targetUri);
       if (!found) {
+        notifyMissing();
         return 'missing';
       }
       if (!isSupportedTarget(found) || !isPermittedUri(found.uri, workspace)) {

@@ -252,4 +252,82 @@ describe('NoteFactory.createNote', () => {
         }
       }));
   });
+
+  describe('exclusiveWrite mode (P05-S1b-B / B04)', () => {
+    it('preserves a competing file created after the initial existence check', async () => {
+      const target = getUriInWorkspace();
+      try {
+        const result = await NoteFactory.createNote(makeFoamMock(), {
+          ...options('new note content', target),
+          exclusiveWrite: true,
+          onFileExists: 'open',
+          beforeWrite: async uri => {
+            fs.mkdirSync(path.dirname(uri.toFsPath()), { recursive: true });
+            fs.writeFileSync(uri.toFsPath(), 'competing content', {
+              flag: 'wx',
+            });
+          },
+        } as Parameters<typeof NoteFactory.createNote>[1]);
+
+        expect(result).toEqual({ didCreateFile: false, uri: target });
+        expect(fs.readFileSync(target.toFsPath(), 'utf8')).toBe(
+          'competing content'
+        );
+        expect(window.activeTextEditor).toBeUndefined();
+      } finally {
+        await deleteFile(target);
+      }
+    });
+
+    it('rejects targets outside workspace roots even when workspace is trusted', async () => {
+      const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'foam-ex-out-'));
+      const link = getUriInWorkspace(path.basename(outside));
+      fs.symlinkSync(
+        outside,
+        link.toFsPath(),
+        process.platform === 'win32' ? 'junction' : undefined
+      );
+      const trusted = vi.spyOn(workspace, 'isTrusted', 'get');
+      trusted.mockReturnValue(true);
+      try {
+        await expect(
+          NoteFactory.createNote(makeFoamMock(), {
+            ...options('x', URI.file(path.join(outside, 'direct.md'))),
+            exclusiveWrite: true,
+          } as Parameters<typeof NoteFactory.createNote>[1])
+        ).rejects.toThrow(/workspace|outside/i);
+        await expect(
+          NoteFactory.createNote(makeFoamMock(), {
+            ...options('x', link.joinPath('note.md')),
+            exclusiveWrite: true,
+          } as Parameters<typeof NoteFactory.createNote>[1])
+        ).rejects.toThrow(/workspace|outside/i);
+        expect(fs.readdirSync(outside)).toEqual([]);
+      } finally {
+        trusted.mockRestore();
+        fs.unlinkSync(link.toFsPath());
+        fs.rmSync(outside, { recursive: true, force: true });
+      }
+    });
+
+    it('materializes snippet placeholder defaults and unescapes snippet syntax when writing exclusively', async () => {
+      const target = getUriInWorkspace();
+      try {
+        const result = await NoteFactory.createNote(makeFoamMock(), {
+          ...options(
+            '# Title\n\nHello ${1:great} $0 ${2|one,two|} \\$100 \\}',
+            target
+          ),
+          exclusiveWrite: true,
+        } as Parameters<typeof NoteFactory.createNote>[1]);
+
+        expect(result).toEqual({ didCreateFile: true, uri: target });
+        expect(fs.readFileSync(target.toFsPath(), 'utf8')).toBe(
+          '# Title\n\nHello great  one $100 }'
+        );
+      } finally {
+        await deleteFile(target);
+      }
+    });
+  });
 });
