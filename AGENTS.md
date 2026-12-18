@@ -16,6 +16,10 @@ Guidance for coding agents working in this repository — Claude Code, Codex, Cu
 
 **Build the smallest thing that covers today's behavior.** Don't add UI affordances nobody asked for. Don't parameterize or scope for cases the runtime never exercises (per-workspace state in a single-workspace extension, per-folder watchers with an identical glob). Don't add machinery for hypothetical futures. If you think generality will be needed later, say so and leave it out — it can be added when something actually requires it.
 
+**Audit First — Reuse First**
+
+Before implementing a feature, perform a read-only audit of existing Foam Core, Foam Extension, and Live Preview capabilities. Classify each relevant capability as COMPLETE, PARTIAL, or MISSING. Reuse existing APIs, services, commands, parsers, and UI where possible; implement only missing integration or a demonstrated bug fix. Avoid parallel systems and unnecessary rewrites. Present evidence and proposed scope for Tech Lead approval before implementation.
+
 **Verify before you recommend, not just before you implement.** "We should add X" is a claim about the current code. Read the code first: grep for the thing, check whether it already exists, confirm the bug is real. This applies to analysis and recommendations, not only to features.
 
 **Plan before code on anything non-trivial.** Write the approach to `.agent/current-plan.md` (gitignored) before changing anything and keep it updated as work progresses. Show the plan itself, not a narration of producing it.
