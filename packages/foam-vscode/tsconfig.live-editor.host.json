@@ -1,0 +1,17 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "Node16",
+    "moduleResolution": "Node16",
+    "lib": ["ES2022"],
+    "types": ["node", "vscode"],
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true
+  },
+  "include": [
+    "src/vscode/features/live-editor/index.ts",
+    "src/vscode/features/live-editor/host/**/*.ts",
+    "src/vscode/features/live-editor/shared/**/*.ts"
+  ]
+}

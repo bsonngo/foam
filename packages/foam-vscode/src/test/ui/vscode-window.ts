@@ -34,7 +34,7 @@ const clearedScreenshotDirs = new Set<string>();
 
 export interface OpenVSCodeOptions {
   /** The workspace's files, by path relative to its root. */
-  files: Record<string, string>;
+  files: Record<string, string | Uint8Array>;
   /** User settings, over the harness's own. */
   settings?: Record<string, unknown>;
 }

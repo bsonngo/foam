@@ -2,9 +2,23 @@
 
 Guidance for coding agents working in this repository — Claude Code, Codex, Cursor, Copilot, or anything else that reads this file. The same rules apply to humans; [CONTRIBUTING.md](CONTRIBUTING.md) covers setup and the PR flow.
 
+## Project Scope and Engineering Principles
+
+- Target: Foam extension for VS Code Desktop.
+- VS Code Web deployment, standalone web apps, and external App Bridge are out of scope.
+- Webview and Host/RPC remain internal extension architecture.
+- Follow the seven-phase roadmap in [readme.md](readme.md).
+- Prioritize maintainability, extensibility, modularity, loose coupling, data integrity, reliability, and performance.
+- Prefer module-owned changes, reuse existing Foam Core, and avoid unnecessary refactoring.
+- Protect existing behavior with regression tests.
+
 ## How to work
 
 **Build the smallest thing that covers today's behavior.** Don't add UI affordances nobody asked for. Don't parameterize or scope for cases the runtime never exercises (per-workspace state in a single-workspace extension, per-folder watchers with an identical glob). Don't add machinery for hypothetical futures. If you think generality will be needed later, say so and leave it out — it can be added when something actually requires it.
+
+**Audit First — Reuse First**
+
+Before implementing a feature, perform a read-only audit of existing Foam Core, Foam Extension, and Live Preview capabilities. Classify each relevant capability as COMPLETE, PARTIAL, or MISSING. Reuse existing APIs, services, commands, parsers, and UI where possible; implement only missing integration or a demonstrated bug fix. Avoid parallel systems and unnecessary rewrites. Present evidence and proposed scope for Tech Lead approval before implementation.
 
 **Verify before you recommend, not just before you implement.** "We should add X" is a claim about the current code. Read the code first: grep for the thing, check whether it already exists, confirm the bug is real. This applies to analysis and recommendations, not only to features.
 
@@ -130,3 +144,54 @@ Written for people new to Foam who may not be technical. Show how to use a featu
 - Release process and changeset rules: `docs/dev/releasing-foam.md`
 - Testing details: `docs/dev/testing-conventions.md`
 - GitHub: use `gh`. Reads freely; **never write without being asked**.
+
+## Multi-Agent Workflow — Harness Lite
+
+Applies to Codex, Antigravity and future coding agents. `AGENTS.md` is the single repository-wide agent rule source. For multi-agent work, this section overrides earlier generic commit and plan defaults where they conflict; all other repository conventions remain in force.
+
+### Ownership and Handoff
+
+- One active writing agent per working tree/task scope. Before switching agents, accept or reject all pending inline edits; do not leave unresolved editor suggestions.
+- Incoming agents must independently verify `git status --short`, `git rev-parse --short HEAD` and the assigned task scope. Run simple, single-purpose commands separately on Windows.
+- Preserve existing work. Do not stage, commit, reset, checkout, rebase, push, create/drop/apply/pop a stash, or otherwise modify Git state without explicit user approval. This overrides the earlier default instruction to commit locally.
+- For explicitly read-only audits, do not create or update `.agent/current-plan.md`, specs, or any other files. Present the plan in the report instead. This overrides the earlier plan-file default for read-only tasks.
+
+### Scope and Windows
+
+- Default task scope: `packages/foam-vscode/`; read relevant root configuration when needed, but do not edit outside the approved scope.
+- Exclude generated `out/`, `node_modules/`, minified bundles and unrelated files from routine searches and edits. Inspect generated artifacts only when evidence or build verification requires it.
+- On Windows use `yarn.cmd` where appropriate; respect `.gitattributes` and existing Git line-ending settings. Inspect `core.autocrlf` if relevant, but do not change Git configuration.
+- Use the root `package.json` Prettier configuration. For scoped checks, `--end-of-line auto` is permitted when compatible; do not run broad `--write` or format unrelated files.
+- Honor **Static imports only** from the conventions above. Do not propose dynamic `import()` (including for KaTeX lazy loading) without an explicit, approved architecture exception. Consider build-time entry points or lazy rendering with static imports instead.
+
+### Security and Protected Behavior
+
+- Do not globally relax Webview CSP or enable unsafe HTML/SVG execution. For KaTeX use `trust: false`; audit CSS/font delivery against the existing `font-src` policy and VSIX assets before implementation.
+- Ask before adding or changing dependencies, `package.json`, lockfiles, bundler configuration or security-sensitive architecture.
+- **DO NOT TOUCH without explicit authorization:** the Phase 04 backup stash, Phase 03 stuck-selection safeguards and inline-image `text-bottom` alignment.
+- Stop and report before changing core `StateField`, CodeMirror selection/lifecycle, Host/RPC, document sync or global CSP behavior.
+- Phase-specific protections in this section must be reviewed and consolidated or removed before opening a PR or landing on `main`; never silently discard protections still needed.
+
+### Stop-Loss and Escalation
+
+- At most **two non-converging fix iterations per task**; this is an escalation ceiling, not permission to retry a protected or unsafe change.
+- The initial failing test required by TDD does **not** count as a fix iteration. Preserve the original requirement to observe the expected failure before implementing a bug fix.
+- Stop immediately for protected boundaries, security issues or significant regressions in selection, editor lifecycle, RPC or CSP—even on the first attempt.
+- Preserve and report the current diff; do not independently reset or roll back. Escalate to the Tech Lead for a narrow recovery plan or Codex handoff.
+
+### Verification
+
+- For bug fixes, first add and run a failing test as required by **Testing** above; then implement the fix.
+- `yarn test:unit` and `yarn test:e2e` run their **entire** suites and ignore extra file-path arguments; never claim they run one test file. `yarn test:ui [files]` accepts file paths. Use a separately approved direct focused runner when whole-suite execution is impractical, and report the exact command and coverage.
+- Run focused verification during development and broader gates at slice checkpoints, including `yarn lint` (oxlint). If Windows Application Control blocks oxlint or the standard runner cannot start, record **BLOCKED** and the reason; never claim PASS.
+- Automated tests do not replace manual Desktop Acceptance. Record Source Mode isolation, selection across rendered elements and regressions to completed slices as applicable.
+
+### Compact Report (mandatory)
+
+1. HEAD / branch / git status.
+2. Files inspected or changed (paths only).
+3. Commands run + PASS / FAIL / BLOCKED counts.
+4. Risks, regressions and unresolved issues.
+5. Recommended next step.
+
+Keep reports concise; no full source dumps, broad logs or repeated handovers unless requested.

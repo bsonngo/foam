@@ -18,6 +18,18 @@ import {
   getViewState,
   saveViewState,
 } from './view-state-store';
+import {
+  hasLivePreviewSession,
+  isActiveTabLivePreview,
+  isActiveTabNativeMarkdown,
+  isMarkdownUri,
+  openInLivePreview,
+} from '../live-editor/host/live-preview-bridge';
+
+export interface GraphMessageHandlerOptions {
+  getInitialActiveUri?: () => URI | undefined;
+  shouldPreferLivePreview?: () => boolean;
+}
 
 export const GRAPH_VIEW_TYPE = 'foam-graph';
 const GRAPH_PANEL_TITLE = 'Foam Graph';
@@ -47,6 +59,23 @@ export default async function activate(
   // The show-graph arguments the open panel's style was resolved from, so a
   // settings edit can re-resolve the same view instead of the bare base style.
   let panelArgs: ShowGraphArgs | undefined = undefined;
+  let preferLivePreview = isActiveTabLivePreview();
+  let initialActiveUri: URI | undefined = undefined;
+  const syncPreferLivePreview = () => {
+    if (isActiveTabLivePreview()) {
+      preferLivePreview = true;
+    } else if (isActiveTabNativeMarkdown()) {
+      preferLivePreview = false;
+    }
+  };
+  const handlerOptions: GraphMessageHandlerOptions = {
+    getInitialActiveUri: () => {
+      const uri = initialActiveUri;
+      initialActiveUri = undefined;
+      return uri;
+    },
+    shouldPreferLivePreview: () => preferLivePreview,
+  };
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration(event => {
       if (panel && event.affectsConfiguration('foam.graph.style')) {
@@ -61,11 +90,13 @@ export default async function activate(
     };
     const noteUpdatedListener = foam.graph.onDidUpdate(onFoamChanged);
     const editorListener = onDidChangeActiveTab(() => {
+      syncPreferLivePreview();
       handleActiveResourceChange(p, foam, getActiveTabUri(foam.workspace));
     });
     p.onDidDispose(() => {
       noteUpdatedListener.dispose();
       editorListener.dispose();
+      initialActiveUri = undefined;
       panel = undefined;
     });
   };
@@ -79,7 +110,13 @@ export default async function activate(
         panel = webviewPanel;
         panelArgs = { view: viewNameFromPanelTitle(webviewPanel.title) };
         const foam = await foamPromise;
-        await setupGraphPanel(webviewPanel, foam, context, undefined);
+        await setupGraphPanel(
+          webviewPanel,
+          foam,
+          context,
+          undefined,
+          handlerOptions
+        );
         attachPanelListeners(webviewPanel, foam);
       },
     })
@@ -97,9 +134,12 @@ export default async function activate(
           panel.reveal();
         } else {
           const foam = await foamPromise;
+          syncPreferLivePreview();
+          initialActiveUri = getActiveTabUri(foam.workspace);
           panel = await createGraphPanel(foam, context, {
             initialStyle: style,
             view,
+            handlerOptions,
           });
           attachPanelListeners(panel, foam);
         }
@@ -170,7 +210,11 @@ function generateGraphData(foam: Foam) {
 async function createGraphPanel(
   foam: Foam,
   context: vscode.ExtensionContext,
-  options: { initialStyle?: GraphStyle; view?: string } = {}
+  options: {
+    initialStyle?: GraphStyle;
+    view?: string;
+    handlerOptions?: GraphMessageHandlerOptions;
+  } = {}
 ) {
   const panel = vscode.window.createWebviewPanel(
     GRAPH_VIEW_TYPE,
@@ -182,7 +226,13 @@ async function createGraphPanel(
     }
   );
 
-  await setupGraphPanel(panel, foam, context, options.initialStyle);
+  await setupGraphPanel(
+    panel,
+    foam,
+    context,
+    options.initialStyle,
+    options.handlerOptions
+  );
   return panel;
 }
 
@@ -190,7 +240,8 @@ async function setupGraphPanel(
   panel: vscode.WebviewPanel,
   foam: Foam,
   context: vscode.ExtensionContext,
-  initialStyle?: GraphStyle
+  initialStyle?: GraphStyle,
+  handlerOptions?: GraphMessageHandlerOptions
 ) {
   panel.webview.html = await getWebviewContent(context, panel);
 
@@ -199,7 +250,8 @@ async function setupGraphPanel(
       panel,
       foam,
       context.workspaceState,
-      initialStyle
+      initialStyle,
+      handlerOptions
     ),
     undefined,
     context.subscriptions
@@ -210,7 +262,8 @@ export function createWebviewMessageHandler(
   panel: vscode.WebviewPanel,
   foam: Foam,
   memento: vscode.Memento,
-  initialStyle?: GraphStyle
+  initialStyle?: GraphStyle,
+  options?: GraphMessageHandlerOptions
 ) {
   return async (message: WebviewMessage) => {
     switch (message.type) {
@@ -234,6 +287,10 @@ export function createWebviewMessageHandler(
         });
 
         updateGraph(panel, foam);
+        const initialUri = options?.getInitialActiveUri?.();
+        if (initialUri) {
+          handleActiveResourceChange(panel, foam, initialUri);
+        }
         break;
       }
       case 'webviewDidChangeViewState': {
@@ -253,7 +310,7 @@ export function createWebviewMessageHandler(
       }
       case 'webviewDidSelectNode': {
         const noteUri = vscode.Uri.parse(message.payload);
-        const selectedNote = foam.workspace.get(fromVsCodeUri(noteUri));
+        const selectedNote = foam.workspace.find(fromVsCodeUri(noteUri));
 
         if (isSome(selectedNote)) {
           const navigateToPreview = getFoamVsCodeConfig(
@@ -266,6 +323,16 @@ export function createWebviewMessageHandler(
           );
           if (command === 'markdown.showPreview') {
             vscode.commands.executeCommand(command, noteUri);
+          } else if (
+            isMarkdownUri(selectedNote.uri) &&
+            (hasLivePreviewSession(selectedNote.uri) ||
+              options?.shouldPreferLivePreview?.())
+          ) {
+            await openInLivePreview(
+              selectedNote.uri,
+              undefined,
+              vscode.ViewColumn.One
+            );
           } else {
             vscode.commands.executeCommand(
               command,

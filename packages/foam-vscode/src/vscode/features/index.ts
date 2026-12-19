@@ -11,6 +11,8 @@ import ai from './ai';
 import smartFolders from './smart-folders';
 import whatsNew from './whats-new';
 import exportHtmlPage from './export-html-page';
+import liveEditor from './live-editor';
+import { getActiveTabUri } from '../services/editor';
 
 export const features: FoamFeature[] = [
   whatsNew,
@@ -25,4 +27,5 @@ export const features: FoamFeature[] = [
   lint,
   ai,
   exportHtmlPage,
+  (context, foamPromise) => liveEditor(context, foamPromise, getActiveTabUri),
 ];

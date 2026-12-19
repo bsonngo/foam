@@ -28,7 +28,7 @@ function getUnitReadySpecFiles(): string[] {
         content.includes('// @unit-ready')
       );
     })
-    .map(file => `src/${file}`);
+    .map(file => `src/${file.split(path.sep).join('/')}`);
 }
 
 const excludeSpecs = process.env.EXCLUDE_SPECS === 'true';
@@ -44,7 +44,10 @@ export default defineConfig({
       // `@foam/core/test` (which relative-imports ../src/...) resolves
       // to source — two instances of URI etc., breaking `instanceof`.
       // Order matters: longer prefix first.
-      '@foam/core/test': path.join(__dirname, '../foam-core/test/test-utils.ts'),
+      '@foam/core/test': path.join(
+        __dirname,
+        '../foam-core/test/test-utils.ts'
+      ),
       '@foam/core/scripting': path.join(
         __dirname,
         '../foam-core/src/scripting/index.ts'

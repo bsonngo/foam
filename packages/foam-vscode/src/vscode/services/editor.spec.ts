@@ -26,6 +26,19 @@ describe('Editor utils', () => {
   beforeAll(closeEditors);
 
   describe('getCurrentEditorDirectory', () => {
+    it('uses the active custom tab when there is no native editor', async () => {
+      const file = await createFile('# Note', ['editor-utils', 'preview.md']);
+      try {
+        await withMarkdownEditorAssociation(async () => {
+          await commands.executeCommand('vscode.open', toVsCodeUri(file.uri));
+          expect(window.activeTextEditor).toBeUndefined();
+          expect(getCurrentEditorDirectory()).toEqual(file.uri.getDirectory());
+        });
+      } finally {
+        await closeEditors();
+        await deleteFile(file.uri);
+      }
+    });
     it('should return the directory of the active text editor', async () => {
       const file = await createFile('this is the file content.', [
         'editor-utils',
@@ -131,9 +144,9 @@ describe('pickTabUri', () => {
   });
 
   it('returns the URI from a text-editor tab input', () => {
-    expect(
-      pickTabUri({ input: { uri }, label: 'note.md' }, undefined)
-    ).toEqual(expected);
+    expect(pickTabUri({ input: { uri }, label: 'note.md' }, undefined)).toEqual(
+      expected
+    );
   });
 
   it('returns the URI from a custom-editor tab input (e.g. "Reopen With" markdown-editor)', () => {
@@ -147,7 +160,10 @@ describe('pickTabUri', () => {
 
   it('returns the URI from a notebook tab input', () => {
     expect(
-      pickTabUri({ input: { uri, notebookType: 'jupyter-notebook' } }, undefined)
+      pickTabUri(
+        { input: { uri, notebookType: 'jupyter-notebook' } },
+        undefined
+      )
     ).toEqual(expected);
   });
 
@@ -293,9 +309,9 @@ describe('pickTabUri', () => {
       };
 
       it('falls back to the sole visible markdown editor', () => {
-        expect(
-          pickTabUri(previewTab, { visibleUris: [uri] })
-        ).toEqual(expected);
+        expect(pickTabUri(previewTab, { visibleUris: [uri] })).toEqual(
+          expected
+        );
       });
 
       it('prefers the visible markdown editor over the activeTextEditor URI', () => {

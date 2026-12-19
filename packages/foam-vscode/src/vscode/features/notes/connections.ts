@@ -20,26 +20,42 @@ import {
   onDidChangeActiveTab,
 } from '../../services/editor';
 import { instrumentTreeView } from '../../services/telemetry';
+import {
+  LIVE_PREVIEW_OPEN_RESOURCE_COMMAND,
+  hasLivePreviewSession,
+  isActiveTabLivePreview,
+  isMarkdownUri,
+} from '../live-editor/host/live-preview-bridge';
 
 export default async function activate(
   context: vscode.ExtensionContext,
   foamPromise: Promise<Foam>
 ) {
   const foam = await foamPromise;
-  const provider = new ConnectionsTreeDataProvider(foam.workspace, foam.graph, context.globalState);
+  const provider = new ConnectionsTreeDataProvider(
+    foam.workspace,
+    foam.graph,
+    context.globalState
+  );
   const treeView = vscode.window.createTreeView('foam-vscode.connections', {
     treeDataProvider: provider,
     showCollapseAll: true,
   });
 
+  let lastWasLivePreview = isActiveTabLivePreview();
   const onActiveTabChanged = async () => {
     const next = getActiveTabUri(foam.workspace);
+    const nextIsLivePreview = isActiveTabLivePreview();
     if (next === undefined) {
       return;
     }
-    if (provider.target?.toString() === next.toString()) {
+    if (
+      provider.target?.toString() === next.toString() &&
+      lastWasLivePreview === nextIsLivePreview
+    ) {
       return;
     }
+    lastWasLivePreview = nextIsLivePreview;
     provider.target = next;
     await provider.refresh();
   };
@@ -58,8 +74,18 @@ export default async function activate(
     onDidChangeActiveTab(() => onActiveTabChanged()),
     provider.onDidChangeTreeData(() => {
       treeView.title =
-        (titleMapping[provider.show.get()] || 'Connections') + ` (${provider.nValues})`;
+        (titleMapping[provider.show.get()] || 'Connections') +
+        ` (${provider.nValues})`;
     })
+  );
+}
+
+function shouldRouteToLivePreview(uri: URI, target?: URI): boolean {
+  return (
+    isMarkdownUri(uri) &&
+    (hasLivePreviewSession(uri) ||
+      (target != null && hasLivePreviewSession(target)) ||
+      isActiveTabLivePreview())
   );
 }
 
@@ -91,18 +117,27 @@ export class ConnectionsTreeDataProvider extends BaseTreeProvider<vscode.TreeIte
       return;
     }
     this.disposables.push(
-      vscode.commands.registerCommand(`foam-vscode.views.connections.show:all-links`, () => {
-        this.show.update('all links');
-        this.refresh();
-      }),
-      vscode.commands.registerCommand(`foam-vscode.views.connections.show:backlinks`, () => {
-        this.show.update('backlinks');
-        this.refresh();
-      }),
-      vscode.commands.registerCommand(`foam-vscode.views.connections.show:forward-links`, () => {
-        this.show.update('forward links');
-        this.refresh();
-      }),
+      vscode.commands.registerCommand(
+        `foam-vscode.views.connections.show:all-links`,
+        () => {
+          this.show.update('all links');
+          this.refresh();
+        }
+      ),
+      vscode.commands.registerCommand(
+        `foam-vscode.views.connections.show:backlinks`,
+        () => {
+          this.show.update('backlinks');
+          this.refresh();
+        }
+      ),
+      vscode.commands.registerCommand(
+        `foam-vscode.views.connections.show:forward-links`,
+        () => {
+          this.show.update('forward links');
+          this.refresh();
+        }
+      ),
       vscode.commands.registerCommand(
         `foam-vscode.views.connections.include:notes-only`,
         () => {
@@ -131,10 +166,14 @@ export class ConnectionsTreeDataProvider extends BaseTreeProvider<vscode.TreeIte
             this.graph,
             uri,
             (connection: Connection) => {
-              const isBacklink = connection.target.asPlain().isEqual(this.target);
+              const isBacklink = connection.target
+                .asPlain()
+                .isEqual(this.target);
 
               if (this.include.get() === 'notes-only') {
-                const otherEnd = isBacklink ? connection.source : connection.target;
+                const otherEnd = isBacklink
+                  ? connection.source
+                  : connection.target;
                 const other = this.workspace.find(otherEnd);
                 if (other && other.type !== 'note') {
                   return false;
@@ -183,9 +222,28 @@ export class ConnectionsTreeDataProvider extends BaseTreeProvider<vscode.TreeIte
         : new ResourceTreeItem(this.workspace.get(uri), this.workspace, {
             collapsibleState: vscode.TreeItemCollapsibleState.Expanded,
           });
+      if (!uri.isPlaceholder() && shouldRouteToLivePreview(uri, this.target)) {
+        item.command = {
+          command: LIVE_PREVIEW_OPEN_RESOURCE_COMMAND,
+          arguments: [uri],
+          title: 'Go to location',
+        };
+      }
       const children = items.sort((a, b) => {
-        return a.variant.localeCompare(b.variant) || Range.compareTo(a.range, b.range);
+        return (
+          a.variant.localeCompare(b.variant) ||
+          Range.compareTo(a.range, b.range)
+        );
       });
+      for (const child of children) {
+        if (shouldRouteToLivePreview(child.resource.uri, this.target)) {
+          child.command = {
+            command: LIVE_PREVIEW_OPEN_RESOURCE_COMMAND,
+            arguments: [child.resource.uri, child.range],
+            title: 'Go to location',
+          };
+        }
+      }
       item.getChildren = () => Promise.resolve(children);
       item.description = `(${items.length}) ${item.description}`;
       // item.iconPath = children.every(c => c.variant === children[0].variant)

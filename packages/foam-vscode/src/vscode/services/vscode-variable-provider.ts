@@ -2,6 +2,7 @@ import { window, workspace } from 'vscode';
 import { findSelectionContent, getCurrentEditorDirectory } from './editor';
 import { UserCancelledOperation } from './errors';
 import { VariableProvider } from '@foam/core';
+import type { URI } from '@foam/core';
 
 export type { VariableProvider };
 
@@ -11,6 +12,10 @@ export type { VariableProvider };
  * editor selection, and FOAM_CURRENT_DIR from the active editor's directory.
  */
 export class VsCodeVariableProvider implements VariableProvider {
+  constructor(
+    private readonly sourceContext?: { directory: URI; selectedText?: string }
+  ) {}
+
   async resolveTitle(): Promise<string> {
     const title = await window.showInputBox({
       prompt: `Enter a title for the new note`,
@@ -25,15 +30,21 @@ export class VsCodeVariableProvider implements VariableProvider {
   }
 
   resolveSelectedText(): string {
-    return findSelectionContent()?.content ?? '';
+    return this.sourceContext
+      ? this.sourceContext.selectedText ?? ''
+      : findSelectionContent()?.content ?? '';
   }
 
   resolveCurrentDir(): string {
+    if (this.sourceContext) {
+      return this.sourceContext.directory.path;
+    }
     try {
       return getCurrentEditorDirectory().path;
     } catch {
-      if (workspace.workspaceFolders?.length > 0) {
-        return workspace.workspaceFolders[0].uri.path;
+      const folders = workspace.workspaceFolders ?? [];
+      if (folders.length > 0) {
+        return folders[0].uri.path;
       }
       throw new Error('No workspace is open');
     }

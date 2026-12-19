@@ -1,3 +1,9 @@
+## Live Preview
+
+Foam now includes an optional **Live Preview** Markdown editor with live formatting, wikilink autocomplete and hover previews, KaTeX math, strictly sanitized Mermaid diagrams, callouts, GFM tables, read-only note embeds, and local image/audio/video attachments.
+
+Open any note with **Foam: Open in Live Preview**, switch back with **Foam: Open in Text Editor**, or toggle between **Live Preview** and **Source Mode** from the editor's `⋯` menu. Configure the media save location with `foam.livePreview.attachmentFolder` (default: `"attachments"`).
+
 # Smart Folders
 
 ## Smart Folders

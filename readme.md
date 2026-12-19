@@ -5,7 +5,9 @@
 # Foam
 
 <!-- ALL-CONTRIBUTORS-BADGE:START - Do not remove or modify this section -->
+
 [![All Contributors](https://img.shields.io/badge/all_contributors-138-orange.svg?style=flat-square)](#contributors-)
+
 <!-- ALL-CONTRIBUTORS-BADGE:END -->
 
 [![Version](https://vsmarketplacebadges.dev/version/foam.foam-vscode.svg)](https://marketplace.visualstudio.com/items?itemName=foam.foam-vscode)
@@ -26,6 +28,22 @@
 You can use **Foam** for organising your research, keeping re-discoverable notes, writing long-form content and, optionally, publishing it to the web.
 
 **Foam** is free, open source, and extremely extensible to suit your personal workflow. You own the information you create with Foam, and you're free to share it, and collaborate on it with anyone you want.
+
+## Current project direction
+
+Current development focuses on improving the Foam Extension for VS Code Desktop. VS Code Web deployment, a standalone web app, and App Bridge are not current project targets. The webview and Host/RPC remain required internal extension architecture, and existing web publishing support is preserved.
+
+The roadmap has seven phases:
+
+1. Repository & Development Environment
+2. Live Editor Foundation
+3. Live Preview Rendering & Editor UX
+4. Advanced Markdown Rendering
+5. Foam Core Integration
+6. Editor Integration, Media Storage & Stability
+7. Final Testing, Evaluation & Extension Release
+
+Development prioritizes maintainability, extensibility, modularity and loose coupling, separation of concerns, data integrity and reliability, regression protection, performance, minimal changes without overengineering, and reuse of Foam Core.
 
 ## Features
 

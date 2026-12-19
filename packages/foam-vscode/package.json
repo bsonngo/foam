@@ -19,7 +19,8 @@
     "Other"
   ],
   "activationEvents": [
-    "onWebviewPanel:foam-graph"
+    "onWebviewPanel:foam-graph",
+    "onCustomEditor:foam.livePreviewEditor"
   ],
   "main": "./out/bundles/extension-node.js",
   "browser": "./out/bundles/extension-web.js",
@@ -30,6 +31,18 @@
     }
   },
   "contributes": {
+    "customEditors": [
+      {
+        "viewType": "foam.livePreviewEditor",
+        "displayName": "Foam Live Preview",
+        "selector": [
+          {
+            "filenamePattern": "*.md"
+          }
+        ],
+        "priority": "option"
+      }
+    ],
     "markdown.markdownItPlugins": true,
     "markdown.previewStyles": [
       "./static/preview/style.css"
@@ -143,6 +156,18 @@
       }
     ],
     "menus": {
+      "editor/title": [
+        {
+          "command": "foam-vscode.open-in-live-preview",
+          "when": "editorLangId == markdown && activeCustomEditorId != foam.livePreviewEditor",
+          "group": "navigation"
+        },
+        {
+          "command": "foam-vscode.open-in-text-editor",
+          "when": "activeCustomEditorId == foam.livePreviewEditor",
+          "group": "navigation"
+        }
+      ],
       "view/item/context": [
         {
           "command": "foam-vscode.search-tag",
@@ -431,6 +456,16 @@
       ]
     },
     "commands": [
+      {
+        "command": "foam-vscode.open-in-live-preview",
+        "title": "Foam: Open in Live Preview",
+        "icon": "$(open-preview)"
+      },
+      {
+        "command": "foam-vscode.open-in-text-editor",
+        "title": "Foam: Open in Text Editor",
+        "icon": "$(go-to-file)"
+      },
       {
         "command": "foam-vscode.show-whats-new",
         "title": "Foam: Show What's New"
@@ -990,6 +1025,11 @@
           "type": "boolean",
           "default": false,
           "description": "When clicking a node in the graph, open the markdown preview instead of the source editor."
+        },
+        "foam.livePreview.attachmentFolder": {
+          "type": "string",
+          "default": "attachments",
+          "description": "Folder relative to the active note's directory where pasted or dropped media files are saved in Live Preview. Use '.' to save next to the note."
         }
       }
     },
@@ -1013,8 +1053,15 @@
     "build:node": "node esbuild.js --platform=node",
     "build:web": "node esbuild.js --platform=web",
     "build:webview": "yarn workspace @foam/graph-view build:vscode",
-    "build": "yarn build:node && yarn build:web",
+    "build": "yarn build:node && yarn build:web && yarn build:live-editor",
+    "build:prod": "node esbuild.js --platform=node --production && node esbuild.js --platform=web --production && node esbuild.live-editor.cjs --production",
+    "vscode:prepublish": "yarn build:prod",
+    "build:live-editor": "node esbuild.live-editor.cjs",
+    "build:live-editor:prod": "node esbuild.live-editor.cjs --production",
     "compile": "tsc -p ./",
+    "typecheck:live-editor:host": "tsc -p tsconfig.live-editor.host.json",
+    "typecheck:live-editor:webview": "tsc -p tsconfig.live-editor.webview.json",
+    "typecheck:live-editor": "yarn typecheck:live-editor:host && yarn typecheck:live-editor:webview",
     "test-reset-workspace": "rm -rf .test-workspace && mkdir .test-workspace && touch .test-workspace/.keep",
     "test-setup": "yarn compile && yarn build && yarn test-reset-workspace",
     "test": "yarn test:unit && yarn test:e2e",
@@ -1065,6 +1112,17 @@
     "wait-for-expect": "^3.0.2"
   },
   "dependencies": {
+    "@codemirror/autocomplete": "^6.0.0",
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/lang-css": "6.3.1",
+    "@codemirror/lang-html": "6.4.12",
+    "@codemirror/lang-javascript": "6.2.5",
+    "@codemirror/lang-json": "6.0.2",
+    "@codemirror/lang-markdown": "6.5.3",
+    "@codemirror/lang-python": "6.2.1",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.3",
     "@microsoft/applicationinsights-common": "3.4.1",
     "@vscode/extension-telemetry": "1.5.1",
     "dayjs": "^1.11.13",
@@ -1072,10 +1130,12 @@
     "github-slugger": "^1.4.0",
     "gray-matter": "^4.0.2",
     "js-sha1": "^0.7.0",
+    "katex": "^0.16.47",
     "lodash": "^4.17.21",
     "lru-cache": "^11.0.0",
     "markdown-it-footnote": "^4.0.0",
     "markdown-it-regex": "^0.2.0",
+    "mermaid": "11.17.2",
     "mnemonist": "^0.39.8",
     "path-browserify": "^1.0.1",
     "remark-frontmatter": "^2.0.0",

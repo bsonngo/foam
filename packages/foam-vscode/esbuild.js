@@ -24,11 +24,11 @@ function getEntry() {
 
 const platform = getPlatform();
 const entry = getEntry();
+assert(['web', 'node'].includes(platform), 'Platform must be "web" or "node".');
 assert(
-  ['web', 'node'].includes(platform),
-  'Platform must be "web" or "node".'
+  ['extension', 'cli'].includes(entry),
+  'Entry must be "extension" or "cli".'
 );
-assert(['extension', 'cli'].includes(entry), 'Entry must be "extension" or "cli".');
 assert(
   !(entry === 'cli' && platform !== 'node'),
   'CLI entry must be built for the node platform.'
@@ -44,10 +44,7 @@ const pkg = JSON.parse(
   fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8')
 );
 const corePkg = JSON.parse(
-  fs.readFileSync(
-    path.join(__dirname, '../foam-core/package.json'),
-    'utf8'
-  )
+  fs.readFileSync(path.join(__dirname, '../foam-core/package.json'), 'utf8')
 );
 const versionDefines = {
   __FOAM_VSCODE_VERSION__: JSON.stringify(pkg.version),
@@ -110,6 +107,22 @@ const config = {
                 ),
               };
             });
+          },
+        },
+        {
+          name: 'live-editor-resource-resolvers',
+          setup(build) {
+            build.onResolve(
+              { filter: /^\.\/(image|media)-resolver$/ },
+              args => ({
+                path: require.resolve(
+                  args.resolveDir +
+                    '/' +
+                    args.path.slice(2) +
+                    '-web-extension.ts'
+                ),
+              })
+            );
           },
         },
         {
@@ -187,7 +200,10 @@ async function buildExtension() {
 }
 
 function copyGraphBundleForCli() {
-  const src = path.join(__dirname, '../foam-graph/out/foam-graph.standalone.js');
+  const src = path.join(
+    __dirname,
+    '../foam-graph/out/foam-graph.standalone.js'
+  );
   const dest = path.join(__dirname, 'out/cli/foam-graph.standalone.js');
   if (fs.existsSync(src)) {
     fs.mkdirSync(path.dirname(dest), { recursive: true });
